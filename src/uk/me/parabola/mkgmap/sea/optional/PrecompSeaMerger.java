@@ -182,6 +182,12 @@ class PrecompSeaMerger implements Runnable {
 				protected boolean needsAreaSizeTag() {
 					return false;
 				}
+				
+				@Override
+				protected boolean noPartitioning() {
+					return true;
+				}
+
 			};
 			mpr.addTag("type", "multipolygon");
 			mpr.addTag("natural", "sea");

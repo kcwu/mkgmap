@@ -619,7 +619,7 @@ public class MultiPolygonRelation extends Relation {
 		largestOuterPolygon = getLargest(polygons);
 		
 		List<List<JoinedWay>> partitions = new ArrayList<>();
-		if ("boundary".equals(getTag("type"))) {
+		if ("boundary".equals(getTag("type")) || this.noPartitioning()) {
 			partitions.add(polygons);
 		} else {	 
 			divideLargest(polygons, partitions, 0);
@@ -634,6 +634,14 @@ public class MultiPolygonRelation extends Relation {
 		
 		postProcessing();
 		cleanup();
+	}
+
+	/**
+	 * Other Implementations can return true to process the MP as is 
+	 * @return true if the MP should never be split before cutting.
+	 */
+	protected boolean noPartitioning() {
+		return false;
 	}
 
 	private List<JoinedWay> buildRings() {
