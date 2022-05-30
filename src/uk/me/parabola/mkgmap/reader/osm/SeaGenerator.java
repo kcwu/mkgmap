@@ -1450,7 +1450,7 @@ public class SeaGenerator implements OsmReadingHooks {
 				 * and so a tile, covering land outside the selected area, has bits of unclosed shoreline that
 				 * don't start and finish outside the tile.
 				 * There are various possibilities to show a reasonable map, but there is no full solution.
-				 * Mkmap offers various options:
+				 * mkgmap offers various options:
 				 * 1. Use --precomp-sea=... This has all the coastline and the following is N/A.
 				 * 2. Close short gaps in the coastline; eg --generate-sea=...,close-gaps=500
 				 *    Harbour mouths are often fixed by this.
