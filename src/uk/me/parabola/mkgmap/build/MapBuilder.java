@@ -279,6 +279,7 @@ public class MapBuilder implements Configurable {
 			}
 		}
 		demDists = parseDemDists(demDistStr);
+
 	}
 
 	private static List<Integer> parseDemDists(String demDists) {
@@ -367,6 +368,11 @@ public class MapBuilder implements Configurable {
 		DEMFile demFile = map.getDemFile();
 		if (demFile == null)
 			return;
+		if (demDists.size() > src.mapLevels().length) {
+			throw new MapFailedException("More dem-dist values than levels: \n\t" + demDists + "\n\t"
+					+ Arrays.toString(src.mapLevels()) + "\n");
+		}
+
 		try{
 			long t1 = System.currentTimeMillis();
 			java.awt.geom.Area  demArea = null;
