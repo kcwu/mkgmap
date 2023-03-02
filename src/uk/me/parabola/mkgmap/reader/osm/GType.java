@@ -276,7 +276,7 @@ public class GType {
 	}
 
 	public static boolean isContourLine(MapLine line) {
-		return line.getType() >= 0x20 && line.getType() <= 0x22 && !(line instanceof MapShape);
+		return line.getType() >= 0x20 && line.getType() <= 0x25 && !(line instanceof MapShape);
 	}
 	
 }
