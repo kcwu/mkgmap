@@ -574,12 +574,12 @@ public class PolishMapDataSource extends MapperBasedMapDataSource implements Loa
 			String h = polyline.getName();
 			try {
 				// Convert to feet.
-				int n = Integer.parseInt(h);
-				n *= METERS_TO_FEET;
-				polyline.setName(String.valueOf(n));
+				double m = Double.parseDouble(h);
+				int feet = (int) Math.round(m * METERS_TO_FEET);
+				polyline.setName(Integer.toString(feet));
 
 			} catch (NumberFormatException e) {
-				// OK it wasn't a number, leave it alone
+				log.warn(h + " doesn't seem to be a valid elevation value in m" );
 			}
 		}
 	}
