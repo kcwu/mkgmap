@@ -95,13 +95,13 @@ public class SimpleTest extends Base {
 			case "RGN":
 				count++;
 				System.out.println("RGN size " + size);
-				assertThat("RGN size", size, new RangeMatcher(2632,3));
+				assertThat("RGN size", size, new RangeMatcher(2634,3));
 				break;
 			case "TRE":
 				count++;
 				System.out.println("TRE size " + size);
 				// Size varies depending on svn modified status
-				assertThat("TRE size", size, new RangeMatcher(770, 2));
+				assertThat("TRE size", size, new RangeMatcher(769, 2));
 				break;
 			case "LBL":
 				count++;
