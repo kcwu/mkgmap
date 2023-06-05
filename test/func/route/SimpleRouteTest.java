@@ -66,7 +66,7 @@ public class SimpleRouteTest extends Base {
 				break;
 			case "NET":
 				count++;
-				assertEquals("NET size", 66587, size);
+				assertEquals("NET size", 66591, size);
 				break;
 			case "NOD":
 				count++;
