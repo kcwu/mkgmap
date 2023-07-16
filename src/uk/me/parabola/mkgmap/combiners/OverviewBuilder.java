@@ -36,6 +36,7 @@ import uk.me.parabola.imgfmt.app.trergn.Zoom;
 import uk.me.parabola.log.Logger;
 import uk.me.parabola.mkgmap.CommandArgs;
 import uk.me.parabola.mkgmap.build.MapBuilder;
+import uk.me.parabola.mkgmap.build.MapSplitter;
 import uk.me.parabola.mkgmap.general.LevelInfo;
 import uk.me.parabola.mkgmap.general.MapLine;
 import uk.me.parabola.mkgmap.general.MapPoint;
@@ -143,7 +144,7 @@ public class OverviewBuilder implements Combiner {
 	 */
 	private int checkFixRes(Area detailTileBounds, String tileName) {
 		int newMaxRes = maxRes;
-		int maxSize = 0xffff << (24 - newMaxRes);
+		int maxSize = MapSplitter.MAX_DIVISION_SIZE << (24 - newMaxRes);
 		int maxDimPoly = detailTileBounds.getMaxDimension();
 		if (maxDimPoly > maxSize) {
 			int oldMaxRes = newMaxRes;
