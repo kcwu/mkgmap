@@ -1381,7 +1381,10 @@ public class StyledConverter implements OsmConverter {
 		  
 		if(zip != null)
 			ms.setZip(zip);
-		  
+
+		if (street == null)  
+			street = element.getTag("addr:place");
+		
 		if(street != null)
 			ms.setStreet(street);
 
