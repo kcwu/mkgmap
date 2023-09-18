@@ -1012,6 +1012,7 @@ public class HousenumberGenerator {
 			}
 			for (MapRoad road : namedRoads) {
 				road.setNamedByHousenumberProcessing(true);
+				road.setNamedByIdentifyServiceRoad(true);
 				String name = road.getStreet();
 				if (log.isDebugEnabled())
 					log.debug("pass",pass,"using unnamed road for housenumber processing,id=",road.getRoadDef().getId(),":",name);

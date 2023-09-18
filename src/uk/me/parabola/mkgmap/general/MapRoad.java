@@ -43,6 +43,7 @@ public class MapRoad extends MapLine {
 	private boolean segmentsFollowing;
 	private boolean skipHousenumberProcessing;
 	private boolean namedByHousenumberProcessing;
+	private boolean namedByIdentifyServiceRoad;
 	private final int roadId;
 	
 	public MapRoad(int roadId, long OSMid, MapLine line) {
@@ -162,6 +163,20 @@ public class MapRoad extends MapLine {
 
 	public void setNamedByHousenumberProcessing(boolean namedByHousenumberProcessing) {
 		this.namedByHousenumberProcessing = namedByHousenumberProcessing;
+	}
+
+	/**
+	 * @return the namedByIdentifyServiceRoad
+	 */
+	public boolean isNamedByIdentifyServiceRoad() {
+		return namedByIdentifyServiceRoad;
+	}
+
+	/**
+	 * @param namedByIdentifyServiceRoad the namedByIdentifyServiceRoad to set
+	 */
+	public void setNamedByIdentifyServiceRoad(boolean namedByIdentifyServiceRoad) {
+		this.namedByIdentifyServiceRoad = namedByIdentifyServiceRoad;
 	}
 
 	public boolean skipAddToNOD() {

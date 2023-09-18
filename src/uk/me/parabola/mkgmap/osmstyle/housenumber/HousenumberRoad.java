@@ -62,7 +62,24 @@ public class HousenumberRoad {
 	}
 
 	
+	/**
+	 * Remember a place name so that the labels are set accordingly. 
+	 * @param name the place name
+	 */
 	public void addPlaceName(String name) {
+		if (streetName == null) {
+			streetName = name;
+			return;
+		}
+		if (streetName.equals(name)) 
+			return;
+		if (getRoad().isNamedByIdentifyServiceRoad()) {
+			// forget the name, the road is probably not a service road for a named road
+			// when a nearby house number is used with addr:place
+			streetName = name;
+			getRoad().setNamedByIdentifyServiceRoad(false);
+			return;
+		}
 		if (furtherNames == null){
 			furtherNames = new LinkedHashSet<>();
 		}
@@ -511,9 +528,7 @@ public class HousenumberRoad {
 	}
 	
 	public void setNumbers() {
-		if (extNumbersHead == null)
-			return;
-		if (houseNumbers.isEmpty())
+		if (extNumbersHead == null || extNumbersHead.getNumberList().isEmpty())
 			return;
 		// make sure that the name we used for the cluster is also attached to the road
 		if (streetName == null){
