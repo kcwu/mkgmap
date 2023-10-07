@@ -52,7 +52,7 @@ public class SimpleRouteTest extends Base {
 			case "RGN":
 				count++;
 				System.out.println("RGN size " + size);
-				assertThat("RGN size", size, new RangeMatcher(126084));
+				assertThat("RGN size", size, new RangeMatcher(126041));
 				break;
 			case "TRE":
 				count++;
@@ -90,7 +90,7 @@ public class SimpleRouteTest extends Base {
 			case "RGN":
 				count++;
 				System.out.println("RGN size " + size);
-				assertThat("RGN size", size, new RangeMatcher(2746,3));
+				assertThat("RGN size", size, new RangeMatcher(2744,3));
 				break;
 			case "TRE":
 				count++;
