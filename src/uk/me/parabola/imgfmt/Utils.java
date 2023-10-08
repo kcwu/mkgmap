@@ -116,15 +116,17 @@ public class Utils {
 	 * A map unit is an integer value that is 1/(2^24) degrees of latitude or
 	 * longitude.
 	 *
-	 * @param l The lat or long as decimal degrees.
+	 * @param degrees The latitude or longitude as decimal degrees.
 	 * @return An integer value in map units.
 	 */
-	public static int toMapUnit(double l) {
-		final double DELTA = 360.0D / (1 << 24) / 2; //Correct rounding
-		if (l > 0)
-			return (int) ((l + DELTA) * (1 << 24)/360);
-		else
-			return (int) ((l - DELTA) * (1 << 24)/360);
+	public static int toMapUnit(double degrees) {
+		// do Round rather than Trunc: add a half and a lot extra so that the (int)op
+		// is always positive to avoid negative truncation to zero and give uniform
+		// boundary behaviour
+		final double DELTA = 360.0D / (1 << 24) / 2 + 360.0D;
+		final double RESCALE = (1 << 24) / 360.0D;
+		final int UNDO360 = 1 << 24;
+		return (int)((degrees + DELTA) * RESCALE) - UNDO360;
 	}
 
 	/**

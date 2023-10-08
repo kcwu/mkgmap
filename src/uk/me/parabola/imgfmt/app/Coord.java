@@ -669,9 +669,12 @@ public class Coord implements Comparable<Coord> {
 	 * @return An integer value with {@code HIGH_PREC_BITS} bit precision.
 	 */
 	private static int toHighPrec(double degrees) {
-		final double DELTA = 360.0D / FACTOR_HP / 2; // Correct rounding
-		double v = (degrees > 0) ? degrees + DELTA : degrees - DELTA;
-		return (int) (v * FACTOR_HP / 360);
+		// this is a bit like Utils.toMapUnit() except needs to be offset to give range -31..+32
+		// in each MapUnit in Coord() calc above; this is accomplished by not rounding
+		final double DELTA = 360.0D;
+		final double RESCALE = (1 << HIGH_PREC_BITS) / 360.0D;
+		final int UNDO360 = 1 << HIGH_PREC_BITS;
+		return (int)((degrees + DELTA) * RESCALE) - UNDO360;
 	}
 
 	/* Factor for conversion to radians using HIGH_PREC_BITS bits
