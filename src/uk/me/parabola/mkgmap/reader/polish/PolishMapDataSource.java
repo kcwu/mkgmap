@@ -572,6 +572,8 @@ public class PolishMapDataSource extends MapperBasedMapDataSource implements Loa
 	private void fixElevation() {
 		if (elevUnits == 'm') {
 			String h = polyline.getName();
+			if (h == null)
+				return;
 			try {
 				// Convert to feet.
 				double m = Double.parseDouble(h);
