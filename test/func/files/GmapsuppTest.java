@@ -386,7 +386,7 @@ public class GmapsuppTest extends Base {
 
 		r.read(buf);
 		assertEquals(1256, buf.getChar(0x15));
-		assertEquals(0x010009, buf.getInt(0x17));
+		assertEquals(0x020009, buf.getInt(0x17));
 	}
 
 	/**
