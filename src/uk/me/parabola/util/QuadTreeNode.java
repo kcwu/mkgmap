@@ -191,11 +191,11 @@ public class QuadTreeNode {
 
 		Area swBounds = new Area(bounds.getMinLat(), bounds.getMinLong(),
 				halfLat, halfLong);
-		Area nwBounds = new Area(halfLat + 1, bounds.getMinLong(),
+		Area nwBounds = new Area(halfLat, bounds.getMinLong(),
 				bounds.getMaxLat(), halfLong);
-		Area seBounds = new Area(bounds.getMinLat(), halfLong + 1, halfLat,
+		Area seBounds = new Area(bounds.getMinLat(), halfLong, halfLat,
 				bounds.getMaxLong());
-		Area neBounds = new Area(halfLat + 1, halfLong + 1, bounds.getMaxLat(),
+		Area neBounds = new Area(halfLat, halfLong, bounds.getMaxLat(),
 				bounds.getMaxLong());
 
 		children[0] = new QuadTreeNode(swBounds);
