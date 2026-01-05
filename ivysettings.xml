@@ -27,12 +27,15 @@
 			<artifact pattern="https://repository.springsource.com/ivy/bundles/external/[organisation]/[module]/[revision]/[artifact]-[revision].[ext]" />
 		</url>
 
+		<ibiblio name="jmix-resolver" m2compatible="true"
+			root="https://nexus.jmix.io/repository/releases/" />
+
 	</resolvers>
 
 	<modules>
 		<module organisation="org.geotools" resolver="geotools-resolver"/>
 		<module organisation="java3d" resolver="geotools-resolver"/>
-		<module organisation="javax.media.jai" resolver="spring-resolver"/>
+		<module organisation="javax.media.jai" resolver="jmix-resolver"/>
 	</modules>
 
 </ivysettings>
