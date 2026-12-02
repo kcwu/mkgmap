@@ -202,7 +202,23 @@ public class HousenumberGenerator {
 		String region = el.getTag(TKM_REGION);
 		String country = el.getTag(TKM_COUNTRY);
 		CityInfo ci = getCityInfos(city,region,country);
-		HousenumberElem house = new HousenumberElem(el, ci);
+		// check the number first: a node that is rejected here is not copied below
+		Integer hn = parseHousenumber(sign);
+		if (hn == null) {
+			if (log.isDebugEnabled())
+				log.debug("No housenumber (", el.toBrowseURL(), "): ", sign);
+			return null;
+		}
+		if (hn < 0 || hn > 1_000_000) {
+			log.warn("Number looks wrong, is ignored",sign,hn,"element",el.toBrowseURL());
+			return null;
+		}
+		// The tags of a node are not used after this point, so keep only a copy without
+		// tags. Address nodes are kept until all houses are processed and their tags
+		// would need much more memory than the node itself.
+		// The node passed to this method is not changed, it may still be used by the caller.
+		Element houseElem = el instanceof Node ? ((Node) el).copyWithoutTags() : el;
+		HousenumberElem house = new HousenumberElem(houseElem, ci);
 		if (house.getLocation() == null) {
 			// there has been a report that indicates match.getLocation() == null
 			// could not reproduce so far but catching it here with some additional
@@ -215,16 +231,6 @@ public class HousenumberGenerator {
 		}
 		
 		house.setSign(sign);
-		Integer hn = parseHousenumber(sign);
-		if (hn == null) {
-			if (log.isDebugEnabled())
-				log.debug("No housenumber (", el.toBrowseURL(), "): ", sign);
-			return null;
-		}
-		if (hn < 0 || hn > 1_000_000) {
-			log.warn("Number looks wrong, is ignored",house.getSign(),hn,"element",el.toBrowseURL());
-			return null;
-		}
 		house.setHousenumber(hn);
 		house.setStreet(getStreetname(el));
 		house.setPlace(el.getTag(TK_ADDR_PLACE));

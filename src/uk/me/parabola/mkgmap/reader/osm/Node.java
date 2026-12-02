@@ -53,4 +53,14 @@ public class Node extends Element {
 		dup.copyTags(this);
 		return dup;
 	}
+
+	/**
+	 * Create a copy of the node with the same ids and location but without tags.
+	 * @return the copy
+	 */
+	public Node copyWithoutTags() {
+		Node dup = new Node(getId(), location);
+		dup.copyIds(this);
+		return dup;
+	}
 }
