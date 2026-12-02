@@ -93,16 +93,19 @@ public class RuleIndex {
 			}
 		}
 
+		/**
+		 * @param tagVal the tag value
+		 * @return the internal set of rule numbers or null if there is none.
+		 * The returned set must not be modified.
+		 */
 		public BitSet getBitSet(String tagVal) {
 			if (tagVals != null){
 				BitSet set = tagVals.get(tagVal);
 				if (set != null){
-					return (BitSet) set.clone();
+					return set;
 				}
 			} 
-			if (exists != null)
-				return (BitSet) exists.clone();
-			return new BitSet();
+			return exists;
 		}
 	}
 	
@@ -136,7 +139,8 @@ public class RuleIndex {
 	/**
 	 * Get a list of rules that might be matched by this tag.
 	 * @param tagval The tag and its value eg highway=primary.
-	 * @return A BitSet of rules numbers.
+	 * @return A BitSet of rules numbers. This is shared with the index
+	 * and must not be modified by the caller.
 	 * If there are no rules then null will be returned.
 	 */
 	public BitSet getRulesForTag(short tagKey, String tagVal) {
@@ -153,7 +157,7 @@ public class RuleIndex {
 			th = tagKeyMap.get(tagKey);
 		}
 		if (th == null)
-			return new BitSet();
+			return null;
 		return th.getBitSet(tagVal);
 	}
 
