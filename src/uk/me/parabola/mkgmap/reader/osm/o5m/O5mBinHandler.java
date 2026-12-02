@@ -13,7 +13,6 @@
 package uk.me.parabola.mkgmap.reader.osm.o5m;
 
 import java.io.BufferedInputStream;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -149,7 +148,6 @@ public class O5mBinHandler extends OsmHandler{
 						neededBytes -= bytesRead;
 					}
 					ioBufPos = 0;
-					is = new ByteArrayInputStream(ioBuf, 0, bytesToRead);
 					break;
 				default:	
 				}
