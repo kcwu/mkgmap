@@ -144,8 +144,11 @@ public class O5mBinHandler extends OsmHandler{
 					int bytesRead = 0;
 					int neededBytes = bytesToRead;
 					while (neededBytes > 0) {
-						bytesRead += is.read(ioBuf, bytesRead, neededBytes);
-						neededBytes -= bytesRead;
+						int n = is.read(ioBuf, bytesRead, neededBytes);
+						if (n < 0)
+							throw new FormatException("unexpected end of file: data set needs " + bytesToRead + " bytes, got " + bytesRead);
+						bytesRead += n;
+						neededBytes -= n;
 					}
 					ioBufPos = 0;
 					break;
