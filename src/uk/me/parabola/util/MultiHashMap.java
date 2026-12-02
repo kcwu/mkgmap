@@ -13,9 +13,9 @@
 
 package uk.me.parabola.util;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedList;
 import java.util.List;
 
 
@@ -43,7 +43,9 @@ public class MultiHashMap<K,V> extends HashMap<K,List<V>> {
 	 * @return the value 
 	 */
 	public V add(K key, V value ) {
-		super.computeIfAbsent(key, k -> new LinkedList<>()).add(value);
+		// ArrayList needs less memory than LinkedList, the order is the same.
+		// Most keys have only a few values, so start with a small capacity.
+		super.computeIfAbsent(key, k -> new ArrayList<>(2)).add(value);
 		return value;	
 	}
 
