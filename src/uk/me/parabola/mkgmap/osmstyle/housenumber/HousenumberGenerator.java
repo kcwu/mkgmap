@@ -69,6 +69,8 @@ public class HousenumberGenerator {
 	public static final double MAX_DISTANCE_TO_ROAD = 150d;
 	/** Gives the maximum distance for different elements with the same address */
 	public static final double MAX_DISTANCE_SAME_NUM = 100d;
+	/** used in {@link #parseHousenumber(String)} */
+	private static final Pattern HOUSENUMBER_PATTERN = Pattern.compile("\\D*(\\d+)\\D?.*");
 	
 	private boolean numbersEnabled;
 
@@ -182,8 +184,7 @@ public class HousenumberGenerator {
 		
 		// the housenumber must match against the pattern <anything>number<notnumber><anything>
 		int housenumber;
-		Pattern p = Pattern.compile("\\D*(\\d+)\\D?.*");
-		Matcher m = p.matcher(housenumberString);
+		Matcher m = HOUSENUMBER_PATTERN.matcher(housenumberString);
 		if (!m.matches()) {
 			return null;
 		}
