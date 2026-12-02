@@ -156,7 +156,10 @@ public class LinePreparer {
 			log.debug("xbits", xbits, ", y=", ybits);
 
 		// Write the bitstream
-		BitWriter bw = new BitWriter();
+		// Estimate the size: up to 14 bits for the header and the bits for each point
+		// (more are only needed when sputn() has to extend the range).
+		int bitsPerPoint = xbits + ybits + (extraBit ? 1 : 0);
+		BitWriter bw = new BitWriter((14 + deltas.length / 2 * bitsPerPoint) / 8 + 2);
 
 		// Pre bit stream info
 		bw.putn(xb, 4);

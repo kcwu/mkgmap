@@ -16,6 +16,8 @@
  */
 package uk.me.parabola.imgfmt.app;
 
+import java.util.Arrays;
+
 import uk.me.parabola.log.Logger;
 
 /**
@@ -39,7 +41,16 @@ public class BitWriter {
 	private static final int BUFSIZE_INC = 50;
 
 	public BitWriter() {
-		bufsize = INITIAL_BUF_SIZE;
+		this(INITIAL_BUF_SIZE);
+	}
+
+	/**
+	 * Create a writer with the given initial buffer size.
+	 * @param initialSize the initial size of the buffer in bytes. A good estimate
+	 * of the final length avoids reallocations of the buffer.
+	 */
+	public BitWriter(int initialSize) {
+		bufsize = Math.max(initialSize, 1);
 		buf = new byte[bufsize];
 	}
 
@@ -173,11 +184,10 @@ public class BitWriter {
 	 */
 	private void reallocBuffer() {
 		log.debug("reallocating buffer");
-		bufsize += BUFSIZE_INC;
-		byte[] newbuf = new byte[bufsize];
-
-		System.arraycopy(this.buf, 0, newbuf, 0, this.buf.length);
-		this.buf = newbuf;
+		// grow by 50 % but at least by BUFSIZE_INC bytes, a constant increment
+		// is very slow for long bit streams
+		bufsize += Math.max(BUFSIZE_INC, bufsize / 2);
+		this.buf = Arrays.copyOf(this.buf, bufsize);
 	}
 
 	private void debugPrint(int b, int i) {
