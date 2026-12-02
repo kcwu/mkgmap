@@ -103,13 +103,43 @@ public class Label {
 	public static String squashSpaces(String s) {
 		if(s == null || s.isEmpty())
 			return null;
+		// avoid the creation of a Matcher in the common case that nothing is to be replaced
+		if (!hasRepeatedSpaces(s))
+			return s;
 		return SQUASH_SPACES.matcher(s).replaceAll(" "); // replace with single space
 	}
 
 	public static String squashDel(String s) {
 		if(s == null || s.isEmpty())
 			return null;
+		// avoid the creation of a Matcher in the common case that nothing is to be removed
+		if (s.indexOf('\u007f') < 0)
+			return s;
 		return SQASH_DEL.matcher(s).replaceAll(""); // remove 0x7f=DEL character
+	}
+
+	/**
+	 * Fast check if {@link #SQUASH_SPACES} would find a match.
+	 * @param s the string to check
+	 * @return true if s contains two or more consecutive whitespace characters
+	 */
+	private static boolean hasRepeatedSpaces(String s) {
+		boolean lastWasSpace = false;
+		for (int i = 0; i < s.length(); i++) {
+			boolean isSpace = isRegexSpace(s.charAt(i));
+			if (isSpace && lastWasSpace)
+				return true;
+			lastWasSpace = isSpace;
+		}
+		return false;
+	}
+
+	/**
+	 * @return true if c is matched by \s in a regular expression (without UNICODE_CHARACTER_CLASS),
+	 * that is one of [ \t\n\x0B\f\r]
+	 */
+	private static boolean isRegexSpace(char c) {
+		return c == ' ' || c == '\t' || c == '\n' || c == 0x0b || c == '\f' || c == '\r';
 	}
 
 	/**
