@@ -598,10 +598,21 @@ public class Coord implements Comparable<Coord> {
 	 * @param needHighPrec set to true if you need a very high precision
 	 */
 	public double bearingToOnRhumbLine(Coord point, boolean needHighPrec){
-		double lat1 = hpToRadians(this.getHighPrecLat());
-		double lat2 = hpToRadians(point.getHighPrecLat());
-		double lon1 = hpToRadians(this.getHighPrecLon());
-		double lon2 = hpToRadians(point.getHighPrecLon());
+		return bearingToOnRhumbLine(
+				this.getHighPrecLat(), this.getHighPrecLon(),
+				point.getHighPrecLat(), point.getHighPrecLon(),
+				needHighPrec);
+	}
+
+	/**
+	 * Returns bearing (in degrees) between two high-precision coordinates
+	 * following shortest rhumb line, without allocating Coord instances.
+	 */
+	public static double bearingToOnRhumbLine(int lat1Hp, int lon1Hp, int lat2Hp, int lon2Hp, boolean needHighPrec) {
+		double lat1 = hpToRadians(lat1Hp);
+		double lat2 = hpToRadians(lat2Hp);
+		double lon1 = hpToRadians(lon1Hp);
+		double lon2 = hpToRadians(lon2Hp);
 
 		double dLon = lon2-lon1;
 		// if dLon over 180° take shorter rhumb line across the anti-meridian:

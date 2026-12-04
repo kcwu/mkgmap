@@ -233,6 +233,8 @@ public class WrongAngleFixer {
 		int numNodesMerged = 0; 
 		HashSet<Way> waysWithBearingErrors = new HashSet<>();
 		HashSet<Long> waysThatMapToOnePoint = new HashSet<>();
+		List<Way> waysWithSharedNodes = new ArrayList<>();
+		List<Coord> step5Kept = new ArrayList<>();
 		
 		// filter with Douglas Peucker algo
 		prepWithDouglasPeucker(modifiedRoads);
@@ -278,8 +280,7 @@ public class WrongAngleFixer {
 					if (prev != null) {
 						if (pass == 1 && !p.equals(prev))
 							hasNonEqualPoints = true;
-						double err = calcBearingError(p, prev);
-						if (err >= MAX_BEARING_ERROR) {
+						if (hasBigBearingError(p, prev)) {
 							// bearing error is big
 							p.setPartOfBadAngle(true);
 							prev.setPartOfBadAngle(true);
@@ -352,22 +353,54 @@ public class WrongAngleFixer {
 			markOverlaps(overlaps, centers);
 			overlaps.clear();
 			// Step 3: Update list of ways with bearing errors or points next to them 
-			lastWay = null;
-			for (ConvertedWay cw : convertedWays) {
-				if (!cw.isValid() || cw.getWay().equals(lastWay))
-					continue;
-				Way way = cw.getWay();
-				lastWay = way;
-				if (!waysWithBearingErrors.contains(way)) {
+			if (pass == 1) {
+				lastWay = null;
+				for (ConvertedWay cw : convertedWays) {
+					if (!cw.isValid() || cw.getWay().equals(lastWay))
+						continue;
+					Way way = cw.getWay();
+					lastWay = way;
+					if (!waysWithBearingErrors.contains(way)) {
+						List<Coord> points = way.getPoints();
+						boolean hasSharedNode = false;
+						boolean added = false;
+						for (Coord p : points) {
+							if (p.getHighwayCount() >= 2) {
+								hasSharedNode = true;
+								if (centerMap.containsKey(p)) {
+									waysWithBearingErrors.add(way);
+									added = true;
+									break;
+								}
+							}
+						}
+						if (hasSharedNode && !added) {
+							waysWithSharedNodes.add(way);
+						}
+					}
+				}
+			} else if (!centerMap.isEmpty() && !waysWithSharedNodes.isEmpty()) {
+				int writeIdx = 0;
+				for (int w = 0, n = waysWithSharedNodes.size(); w < n; w++) {
+					Way way = waysWithSharedNodes.get(w);
+					if (waysWithBearingErrors.contains(way))
+						continue;
+					boolean added = false;
 					List<Coord> points = way.getPoints();
-				// scan through the way's points looking for line segments with big 
-					// bearing errors
-					for (Coord p : points) {
+					for (int i = 0, m = points.size(); i < m; i++) {
+						Coord p = points.get(i);
 						if (p.getHighwayCount() >= 2 && centerMap.containsKey(p)) {
 							waysWithBearingErrors.add(way);
+							added = true;
 							break;
 						}
 					}
+					if (!added) {
+						waysWithSharedNodes.set(writeIdx++, way);
+					}
+				}
+				if (writeIdx < waysWithSharedNodes.size()) {
+					waysWithSharedNodes.subList(writeIdx, waysWithSharedNodes.size()).clear();
 				}
 			}
 			log.info("pass " + pass + ": analysing " + centers.size() + " points with bearing problems.");
@@ -418,27 +451,30 @@ public class WrongAngleFixer {
 				lastWay = way;
 				lastConvertedWay = cw;
 				lastWayModified = false;
-				// loop backwards because we may delete points
+				// loop backwards in O(N) using step5Kept (stored in reverse order)
+				step5Kept.clear();
 				for (int i = points.size() - 1; i >= 0; i--) {
 					Coord p = points.get(i);
 					if (p.isToRemove()) {
 						if (pass >= maxPass - 1) {
 							log.warn("removed point in last pass.", way.getBasicLogInformation(), p);
 						}
-						points.remove(i);
 						anotherPassRequired = true;
 						lastWayModified = true;
-						if (i > 0 && i < points.size() && points.get(i - 1) == points.get(i)) {
+						if (i > 0 && !step5Kept.isEmpty()
+								&& points.get(i - 1) == step5Kept.get(step5Kept.size() - 1)) {
 							// special case: handle micro loop
-							points.remove(i);
+							step5Kept.remove(step5Kept.size() - 1);
 						}
 						continue;
 					}
 					// check if this point is to be replaced because
 					// it was previously moved
 					Coord replacement = getReplacement(p, way, replacements);
-					if (p == replacement)
+					if (p == replacement) {
+						step5Kept.add(p);
 						continue;
+					}
 					
 					if (p.isViaNodeOfRestriction()) {
 						// make sure that we find the restriction with the new coord instance
@@ -449,18 +485,26 @@ public class WrongAngleFixer {
 					if (pass >= maxPass - 1) {
 						log.warn("changed point in last pass.", way.getBasicLogInformation(), p);
 					}
-					// replace point in way
-					points.set(i, p);
 					if (p.getHighwayCount() >= 2)
 						numNodesMerged++;
 					lastWayModified = true;
-					if (i + 1 < points.size() && points.get(i + 1) == p) {
-						points.remove(i);
+					boolean dupRight = !step5Kept.isEmpty() && step5Kept.get(step5Kept.size() - 1) == p;
+					boolean dupLeft = i - 1 >= 0 && points.get(i - 1) == p;
+					if (dupRight) {
 						anotherPassRequired = true;
+						if (dupLeft) {
+							step5Kept.remove(step5Kept.size() - 1);
+						}
+					} else if (dupLeft) {
+						anotherPassRequired = true;
+					} else {
+						step5Kept.add(p);
 					}
-					if (i - 1 >= 0 && points.get(i - 1) == p) {
-						points.remove(i);
-						anotherPassRequired = true;
+				}
+				if (lastWayModified) {
+					points.clear();
+					for (int k = step5Kept.size() - 1; k >= 0; k--) {
+						points.add(step5Kept.get(k));
 					}
 				}
 				if (lastWayModified && cw.isRoad()) {
@@ -658,6 +702,16 @@ public class WrongAngleFixer {
 					}
 					keepThis = false;
 				} else {
+					double absRealAngle = Math.abs(realAngle);
+					if (absRealAngle >= 25.5 && absRealAngle <= 154.5
+							&& !c1.equals(c2)
+							&& hasSmallBearingErrorFast(cm, c1)
+							&& hasSmallBearingErrorFast(cm, c2)) {
+						// Both segments have bearing error < 12.2 deg, so displayedAngle
+						// stays within (1.1, 178.9) with the same sign as realAngle.
+						modifiedPoints.add(cm);
+						continue;
+					}
 					double displayedAngle = Utils.getDisplayedAngle(c1, cm, c2);
 					if (displayedAngle < 0 && realAngle > 0 || displayedAngle > 0 && realAngle < 0) {
 						// straight line is closer to real angle
@@ -872,8 +926,7 @@ public class WrongAngleFixer {
 				Coord n = neighbour.getCurrentLocation(replacements);
 				if (n == null)
 					continue; // skip removed neighbours
-				double err = calcBearingError(c, n);
-				if (err >= MAX_BEARING_ERROR)
+				if (hasBigBearingError(c, n))
 					return false;
 			}
 			return true;
@@ -1325,12 +1378,54 @@ public class WrongAngleFixer {
 		}
 	}
 	
+	/**
+	 * Fast integer check proving that the rhumb-line bearing error between
+	 * {@code p1} and {@code p2} is strictly below 12.2 degrees (and thus
+	 * strictly below {@link #MAX_BEARING_ERROR} = 15 degrees).
+	 */
+	private static boolean hasSmallBearingErrorFast(Coord p1, Coord p2) {
+		if (p1.equals(p2) || p1.highPrecEquals(p2))
+			return false;
+		int lat1 = p1.getLatitude();
+		int lat2 = p2.getLatitude();
+		// Guard: |lat| < ~58 deg (sec(lat) < 2.0) and no anti-meridian wrap
+		if (lat1 > -2700000 && lat1 < 2700000 && lat2 > -2700000 && lat2 < 2700000) {
+			int lon1 = p1.getLongitude();
+			int lon2 = p2.getLongitude();
+			int dLon24 = lon2 - lon1;
+			if (dLon24 > -4000000 && dLon24 < 4000000) {
+				int dLatHp = p2.getHighPrecLat() - p1.getHighPrecLat();
+				int dLonHp = p2.getHighPrecLon() - p1.getHighPrecLon();
+				int errLatHp = Math.abs(((lat2 - lat1) << Coord.DELTA_SHIFT) - dLatHp);
+				int errLonHp = Math.abs((dLon24 << Coord.DELTA_SHIFT) - dLonHp);
+				int maxLen = Math.max(Math.abs(dLatHp), Math.abs(dLonHp));
+				// In Mercator projection for |lat| < 58 deg, sec(lat) < 2 so
+				// |dv| <= errLonHp + 2 * errLatHp while |v| >= max(|dLatHp|, |dLonHp|).
+				// When maxLen > 5 * (errLonHp + 2 * errLatHp), angle error
+				// <= asin(0.2) + 2 * 0.28 deg < 12.2 deg.
+				if (maxLen > 5L * (errLonHp + 2L * errLatHp)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private static boolean hasBigBearingError(Coord p1, Coord p2) {
+		if (hasSmallBearingErrorFast(p1, p2))
+			return false;
+		return calcBearingError(p1, p2) >= MAX_BEARING_ERROR;
+	}
+
 	private static double calcBearingError(Coord p1, Coord p2) {
 		if (p1.equals(p2) || p1.highPrecEquals(p2)) {
 			return Double.MAX_VALUE;
 		}
 		double realBearing = p1.bearingTo(p2);
-		double displayedBearing = p1.getDisplayedCoord().bearingTo(p2.getDisplayedCoord());
+		double displayedBearing = Coord.bearingToOnRhumbLine(
+				p1.getLatitude() << Coord.DELTA_SHIFT, p1.getLongitude() << Coord.DELTA_SHIFT,
+				p2.getLatitude() << Coord.DELTA_SHIFT, p2.getLongitude() << Coord.DELTA_SHIFT,
+				false);
 		double err = displayedBearing - realBearing;
 		while (err > 180)
 			err -= 360;

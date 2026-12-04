@@ -265,7 +265,18 @@ public class Utils {
 	 * @return angle between the two segments in degree [-180;180]
 	 */
 	public static double getDisplayedAngle(Coord c1, Coord c2, Coord c3) {
-		return getAngle(c1.getDisplayedCoord(), c2.getDisplayedCoord(), c3.getDisplayedCoord());
+		int c2Lat = c2.getLatitude() << Coord.DELTA_SHIFT;
+		int c2Lon = c2.getLongitude() << Coord.DELTA_SHIFT;
+		double a = Coord.bearingToOnRhumbLine(c2Lat, c2Lon,
+				c1.getLatitude() << Coord.DELTA_SHIFT, c1.getLongitude() << Coord.DELTA_SHIFT, false);
+		double b = Coord.bearingToOnRhumbLine(c2Lat, c2Lon,
+				c3.getLatitude() << Coord.DELTA_SHIFT, c3.getLongitude() << Coord.DELTA_SHIFT, false);
+		double angle = b - (a - 180);
+		while (angle > 180)
+			angle -= 360;
+		while (angle < -180)
+			angle += 360;
+		return angle;
 	}
 
 	public final static int NOT_STRAIGHT = 0;
