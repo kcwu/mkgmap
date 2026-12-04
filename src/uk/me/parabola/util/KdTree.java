@@ -13,7 +13,9 @@
 package uk.me.parabola.util;
 
 
+import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 import uk.me.parabola.imgfmt.app.Coord;
@@ -21,7 +23,7 @@ import uk.me.parabola.imgfmt.app.Coord;
 
 /**
  * A kd-tree (2D) implementation to solve the nearest neighbor problem.
- * The tree is not explicitly balanced.
+ * The tree is not explicitly balanced unless built via {@link #buildBalanced(List)}.
  * 
  * @author Gerd Petermann
  *
@@ -43,11 +45,15 @@ public class KdTree <T extends Locatable> {
     // number of saved objects  
     private int size;
 
-    // helpers 
-    private T nextPoint ;
+    // helpers for findNextPoint / findClosePoints
+    private T nextPoint;
     private double minDist;
     private double maxDist;
-    private Set<T> set;
+    private double queryLatDeg;
+    private double queryLonDeg;
+    private double queryCosLat;
+    private double queryMinCosLat;
+    private Collection<T> resultCollection;
 
     /**
      *  create an empty tree
@@ -72,6 +78,85 @@ public class KdTree <T extends Locatable> {
 	}
 
 	/**
+	 * Build a balanced kd-tree from the given list of points (replaces any existing nodes).
+	 * The input list is reordered in place.
+	 * @param points points to insert
+	 */
+	public void buildBalanced(List<T> points) {
+		size = points.size();
+		if (size == 0) {
+			root = null;
+			return;
+		}
+		@SuppressWarnings("unchecked")
+		T[] arr = (T[]) points.toArray(new Locatable[size]);
+		root = buildSubtree(arr, 0, size - 1, ROOT_NODE_USES_LONGITUDE);
+	}
+
+	private KdNode buildSubtree(T[] arr, int lo, int hi, boolean useLongitude) {
+		if (lo > hi)
+			return null;
+		if (lo == hi)
+			return new KdNode(arr[lo]);
+		int mid = (lo + hi) >>> 1;
+		quickSelect(arr, lo, hi, mid, useLongitude);
+		KdNode node = new KdNode(arr[mid]);
+		node.left = buildSubtree(arr, lo, mid - 1, !useLongitude);
+		node.right = buildSubtree(arr, mid + 1, hi, !useLongitude);
+		return node;
+	}
+
+	private static <T extends Locatable> int axisCoord(T item, boolean useLongitude) {
+		Coord c = item.getLocation();
+		return useLongitude ? c.getHighPrecLon() : c.getHighPrecLat();
+	}
+
+	private static <T extends Locatable> void quickSelect(T[] arr, int lo, int hi, int k, boolean useLongitude) {
+		while (lo < hi) {
+			// median-of-three pivot selection to avoid worst-case O(n^2)
+			int mid = (lo + hi) >>> 1;
+			int a = axisCoord(arr[lo], useLongitude);
+			int b = axisCoord(arr[mid], useLongitude);
+			int c = axisCoord(arr[hi], useLongitude);
+			int pivotIdx;
+			if (a < b) {
+				pivotIdx = (b < c) ? mid : (a < c ? hi : lo);
+			} else {
+				pivotIdx = (a < c) ? lo : (b < c ? hi : mid);
+			}
+			int pivotVal = axisCoord(arr[pivotIdx], useLongitude);
+			// 3-way Dutch National Flag partition handles duplicate coordinates in O(n)
+			int lt = lo;
+			int i = lo;
+			int gt = hi;
+			while (i <= gt) {
+				int v = axisCoord(arr[i], useLongitude);
+				if (v < pivotVal) {
+					T tmp = arr[lt];
+					arr[lt] = arr[i];
+					arr[i] = tmp;
+					lt++;
+					i++;
+				} else if (v > pivotVal) {
+					T tmp = arr[i];
+					arr[i] = arr[gt];
+					arr[gt] = tmp;
+					gt--;
+				} else {
+					i++;
+				}
+			}
+			if (k < lt) {
+				hi = lt - 1;
+			} else if (k > gt) {
+				lo = gt + 1;
+			} else {
+				return;
+			}
+		}
+	}
+
+	/**
 	 * Compares the given axis of both points. 
 	 * @param longitude <code>true</code>: compare longitude; <code>false</code> compare latitude
 	 * @param c1 a point
@@ -81,9 +166,9 @@ public class KdTree <T extends Locatable> {
 	 */
 	private boolean isSmaller(boolean longitude, Coord c1, Coord c2) {
 		if (longitude) {
-			return c1.getLongitude() < c2.getLongitude();
+			return c1.getHighPrecLon() < c2.getHighPrecLon();
 		} else {
-			return c1.getLatitude() < c2.getLatitude();
+			return c1.getHighPrecLat() < c2.getHighPrecLat();
 		}
 	}
 	
@@ -117,32 +202,114 @@ public class KdTree <T extends Locatable> {
 		// reset 
 		minDist = Double.MAX_VALUE;
 		maxDist = -1; 
-		set = null;
+		resultCollection = null;
 		nextPoint = null;
+		Coord c = p.getLocation();
+		queryLatDeg = c.getLatDegrees();
+		queryLonDeg = c.getLonDegrees();
+		queryCosLat = Math.cos(Math.PI / 180 * Math.abs(queryLatDeg));
 		
-		findNextPoint(p.getLocation(), root, ROOT_NODE_USES_LONGITUDE);
+		findNextPoint(c, root, ROOT_NODE_USES_LONGITUDE);
 		return nextPoint;
 	}
 
 	/**
-	 * Searches for the points that have <var>maxDist</var> distance to the given point.  
+	 * Searches for the points that have at most <var>maxDist</var> distance to the given point.  
 	 * @param p the given point
-	 * @param maxDist the allowed distance
+	 * @param maxDist the allowed distance in metres
 	 * @return the points within distance <var>maxDist</var> to <var>p</var>
 	 */
 	public Set<T> findClosePoints(Locatable p, double maxDist) {
-		// reset 
-		minDist = Double.MAX_VALUE;
-		this.maxDist = Math.pow(maxDist * 360 / Coord.U, 2); // convert maxDist in meter to distanceInDegreesSquared
-		nextPoint = null;
-		set = new LinkedHashSet<>();
-		findNextPoint(p.getLocation(), root, ROOT_NODE_USES_LONGITUDE);
+		Set<T> set = new LinkedHashSet<>();
+		findClosePoints(p, maxDist, set);
 		return set;
 	}
 
 	/**
-	 * Recursive routine to find the closest point. If set is not null, all
-	 * elements within the range given by maxDist are collected. 
+	 * Searches for the points that have at most <var>maxDist</var> distance to the given point,
+	 * adding them to <var>out</var>.
+	 * @param p the given point
+	 * @param maxDist the allowed distance in metres
+	 * @param out collection receiving matching points
+	 */
+	public void findClosePoints(Locatable p, double maxDist, Collection<T> out) {
+		if (root == null)
+			return;
+		double maxDistDeg = maxDist * 360 / Coord.U;
+		this.maxDist = maxDistDeg * maxDistDeg; // convert maxDist in meter to distanceInDegreesSquared
+		this.resultCollection = out;
+		Coord c = p.getLocation();
+		queryLatDeg = c.getLatDegrees();
+		queryLonDeg = c.getLonDegrees();
+		double absLat = Math.abs(queryLatDeg);
+		queryCosLat = Math.cos(Math.PI / 180 * absLat);
+		double maxLat = absLat + maxDistDeg;
+		queryMinCosLat = maxLat >= 90.0 ? 0.0 : Math.cos(Math.PI / 180 * maxLat);
+		findClosePointsRecursive(c, root, ROOT_NODE_USES_LONGITUDE);
+		this.resultCollection = null;
+	}
+
+	private double axisDistSq(Coord nodeLoc, boolean useLongitude) {
+		if (useLongitude) {
+			double lonDiff = Math.abs(queryLonDeg - nodeLoc.getLonDegrees());
+			if (lonDiff > 180)
+				lonDiff -= 360;
+			lonDiff *= queryCosLat;
+			return lonDiff * lonDiff;
+		} else {
+			double latDiff = Math.abs(queryLatDeg - nodeLoc.getLatDegrees());
+			if (latDiff > 90)
+				latDiff -= 180;
+			return latDiff * latDiff;
+		}
+	}
+
+	/**
+	 * Recursive routine to find all elements within maxDist of p.
+	 */
+	private void findClosePointsRecursive(Coord p, KdNode tree, boolean useLongitude) {
+		if (tree == null)
+			return;
+
+		Coord nodeLoc = tree.point.getLocation();
+		if (tree.left == null && tree.right == null) {
+			checkCloseNode(tree.point, nodeLoc, p);
+			return;
+		}
+
+		boolean smaller = isSmaller(useLongitude, p, nodeLoc);
+		findClosePointsRecursive(p, smaller ? tree.left : tree.right, !useLongitude);
+
+		checkCloseNode(tree.point, nodeLoc, p);
+
+		// do we have to search the other part of the tree?
+		if (axisDistSq(nodeLoc, useLongitude) <= maxDist) {
+			findClosePointsRecursive(p, smaller ? tree.right : tree.left, !useLongitude);
+		}
+	}
+
+	private void checkCloseNode(T point, Coord nodeLoc, Coord p) {
+		double latDiff = Math.abs(nodeLoc.getLatDegrees() - queryLatDeg);
+		if (latDiff > 90)
+			latDiff -= 180;
+		double latDiffSq = latDiff * latDiff;
+		if (latDiffSq > maxDist)
+			return;
+		if (queryMinCosLat > 0.0) {
+			double lonDiff = Math.abs(nodeLoc.getLonDegrees() - queryLonDeg);
+			if (lonDiff > 180)
+				lonDiff -= 360;
+			double minLonDiff = lonDiff * queryMinCosLat;
+			if (latDiffSq + minLonDiff * minLonDiff > maxDist)
+				return;
+		}
+		if (nodeLoc.distanceInDegreesSquared(p) <= maxDist) {
+			resultCollection.add(point);
+		}
+	}
+
+	/**
+	 * Recursive routine to find the closest point.
 	 * Closest point is in field nextPoint.
 	 * 
 	 * @param p the location of the given point
@@ -153,32 +320,26 @@ public class KdTree <T extends Locatable> {
 		if (tree == null)
 			return;
 		
+		Coord nodeLoc = tree.point.getLocation();
 		if (tree.left == null && tree.right == null) {
-			processNode(tree, p);
+			processNode(tree, nodeLoc, p);
 			return;
 		}
-		boolean smaller = isSmaller(useLongitude, p, tree.point.getLocation());
+		boolean smaller = isSmaller(useLongitude, p, nodeLoc);
 		findNextPoint(p, smaller ? tree.left : tree.right, !useLongitude);
 
-		processNode(tree, p);
+		processNode(tree, nodeLoc, p);
 		// do we have to search the other part of the tree?
-		int testLat = useLongitude ? p.getHighPrecLat() : tree.point.getLocation().getHighPrecLat();
-		int testLon =  useLongitude ? tree.point.getLocation().getHighPrecLon() : p.getHighPrecLon();
-		Coord test = Coord.makeHighPrecCoord(testLat, testLon);
-		if (test.distanceInDegreesSquared(p) < minDist) {
+		if (axisDistSq(nodeLoc, useLongitude) < minDist) {
 			findNextPoint(p, smaller ? tree.right : tree.left, !useLongitude);
 		}
 	}
 	
-	private void processNode(KdNode node, Coord p) {
-		double dist = node.point.getLocation().distanceInDegreesSquared(p);
-		if (dist <= maxDist && set != null) {
-			// node is within wanted range
-			set.add(node.point);
-		}
+	private void processNode(KdNode node, Coord nodeLoc, Coord p) {
+		double dist = nodeLoc.distanceInDegreesSquared(p);
 		if (dist < minDist) {
 			nextPoint = node.point;
-			minDist = dist < maxDist ? maxDist : dist;
+			minDist = dist;
 		}
 	}
 } 

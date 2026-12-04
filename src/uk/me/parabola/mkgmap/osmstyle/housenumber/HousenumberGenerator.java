@@ -31,7 +31,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -1647,10 +1646,11 @@ public class HousenumberGenerator {
 	 */
 	private static class RoadSegmentIndex {
 		private final KdTree<RoadPoint> kdTree = new KdTree<>();
-		private final Int2ObjectOpenHashMap<Set<RoadPoint>> nodeId2RoadPointMap = new Int2ObjectOpenHashMap<>(); 
+		private final Int2ObjectOpenHashMap<List<RoadPoint>> nodeId2RoadPointMap = new Int2ObjectOpenHashMap<>(); 
 		private final double range;
 		private final double maxSegmentLength;
 		private final double kdSearchRange;
+		private final List<RoadPoint> kdScratch = new ArrayList<>();
 
 		private static class RoadPoint implements Locatable{
 			final Coord p;
@@ -1682,7 +1682,24 @@ public class HousenumberGenerator {
 			
 		}
 
+		private void addRoadPoint(RoadPoint toAdd, List<RoadPoint> treePoints) {
+			int id = toAdd.p.getId();
+			if (id == 0) {
+				treePoints.add(toAdd);
+			} else {
+				// Coord node, add only once to KD-tree with all roads
+				List<RoadPoint> list = nodeId2RoadPointMap.get(id);
+				if (list == null) {
+					list = new ArrayList<>(4);
+					nodeId2RoadPointMap.put(id, list);
+					treePoints.add(toAdd);
+				}
+				list.add(toAdd);
+			}
+		}
+
 		public void build(List<MapRoad> roads) {
+			List<RoadPoint> treePoints = new ArrayList<>();
 			for (MapRoad road : roads) {
 				if (road.isSkipHousenumberProcessing())
 					continue;
@@ -1690,14 +1707,11 @@ public class HousenumberGenerator {
 				if (points.size() < 2)
 					continue;
 
-				List<RoadPoint> roadPoints = new ArrayList<>();
-				RoadPoint rp;
 				for (int i = 0; i + 1 < points.size(); i++) {
 					Coord c1 = points.get(i);
 					Coord c2 = points.get(i + 1);
 					int part = 0;
-					rp = new RoadPoint(road, c1, i, part++);
-					roadPoints.add(rp);
+					addRoadPoint(new RoadPoint(road, c1, i, part++), treePoints);
 					while (true) {
 						double segLen = c1.distance(c2);
 						double frac = maxSegmentLength / segLen;
@@ -1705,42 +1719,36 @@ public class HousenumberGenerator {
 							break;
 						// if points are not close enough, add extra point
 						c1 = c1.makeBetweenPoint(c2, frac);
-						rp = new RoadPoint(road, c1, i, part++);
-						roadPoints.add(rp);
+						addRoadPoint(new RoadPoint(road, c1, i, part++), treePoints);
 					}
 				}
 				int last = points.size() - 1;
-				rp = new RoadPoint(road, points.get(last) , last, -1);
-				roadPoints.add(rp);
-				
-				Collections.shuffle(roadPoints);
-				for (RoadPoint toAdd : roadPoints) {
-					int id = toAdd.p.getId();
-					if (id == 0)
-						kdTree.add(toAdd);
-					else {
-						// Coord node, add only once to KD-tree with all roads
-						Set<RoadPoint> set = nodeId2RoadPointMap.get(id);
-						if (set == null) {
-							set = new LinkedHashSet<>();
-							nodeId2RoadPointMap.put(id, set);
-							kdTree.add(toAdd);
-						}
-						set.add(toAdd);
-					}  		
-				}
+				addRoadPoint(new RoadPoint(road, points.get(last), last, -1), treePoints);
 			}
+			kdTree.buildBalanced(treePoints);
 		}
 		
 		public List<RoadPoint> getCLoseRoadPoints(HousenumberElem house) {
-			Set<RoadPoint> closeRoadPoints = kdTree.findClosePoints(house, kdSearchRange);
+			kdScratch.clear();
+			kdTree.findClosePoints(house, kdSearchRange, kdScratch);
+			String houseStreet = house.getStreet();
 			List<RoadPoint> result = new ArrayList<>();
-			for (RoadPoint rp : closeRoadPoints) {
+			for (int i = 0, n = kdScratch.size(); i < n; i++) {
+				RoadPoint rp = kdScratch.get(i);
 				int id = rp.p.getId();
-				if (id != 0)
-					result.addAll(nodeId2RoadPointMap.get(id));
-				else 
+				if (id != 0) {
+					List<RoadPoint> shared = nodeId2RoadPointMap.get(id);
+					for (int j = 0, m = shared.size(); j < m; j++) {
+						RoadPoint srp = shared.get(j);
+						if (houseStreet == null || srp.r.getStreet() == null
+								|| houseStreet.equalsIgnoreCase(srp.r.getStreet())) {
+							result.add(srp);
+						}
+					}
+				} else if (houseStreet == null || rp.r.getStreet() == null
+						|| houseStreet.equalsIgnoreCase(rp.r.getStreet())) {
 					result.add(rp);
+				}
 			}
 			return result;
 		}
@@ -1773,11 +1781,6 @@ public class HousenumberGenerator {
 			MapRoad lastRoad = null;
 			HousenumberMatch hnm = null;
 			for (RoadPoint rp : closeRoadPoints) {
-				if (house.getStreet() != null && rp.r.getStreet() != null
-						&& !house.getStreet().equalsIgnoreCase(rp.r.getStreet())) {
-					// we have a given street name, accept only roads with similar name or no name
-					continue;
-				}
 				if (rp.r != lastRoad) {
 					hnm = new HousenumberMatch(house);
 					testedSegments.clear();
