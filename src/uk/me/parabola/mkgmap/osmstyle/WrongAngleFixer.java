@@ -233,7 +233,14 @@ public class WrongAngleFixer {
 		int numNodesMerged = 0; 
 		HashSet<Way> waysWithBearingErrors = new HashSet<>();
 		HashSet<Long> waysThatMapToOnePoint = new HashSet<>();
-		List<Way> waysWithSharedNodes = new ArrayList<>();
+		int numConvertedWays = convertedWays.size();
+		boolean[] activeCw = new boolean[numConvertedWays];
+		int[] activeIndices = new int[numConvertedWays];
+		int activeCount = 0;
+		// Contiguous runs [start, end) in convertedWays for inactive ways that have shared nodes
+		List<int[]> sharedNodeRuns = new ArrayList<>();
+		HashSet<Way> waysWithSpecialThisPass = new HashSet<>();
+		HashSet<Way> waysWithSharedNodeSet = new HashSet<>();
 		List<Coord> step5Kept = new ArrayList<>();
 		
 		// filter with Douglas Peucker algo
@@ -251,13 +258,13 @@ public class WrongAngleFixer {
 			
 			// Step 1: detect points which are parts of line segments with wrong bearings
 			lastWay = null;
-			for (ConvertedWay cw : convertedWays) {
+			int step1Limit = (pass == 1) ? numConvertedWays : activeCount;
+			for (int idx = 0; idx < step1Limit; idx++) {
+				ConvertedWay cw = convertedWays.get((pass == 1) ? idx : activeIndices[idx]);
 				if (!cw.isValid())
 					continue;
 				Way way = cw.getWay();
 				if (way.equals(lastWay))
-					continue;
-				if (pass != 1 && !waysWithBearingErrors.contains(way))
 					continue;
 				lastWay = way;
 				List<Coord> points = way.getPoints();
@@ -268,11 +275,16 @@ public class WrongAngleFixer {
 				if (points.get(0) == points.get(points.size() - 1) && points.size() >= 2)
 					prev = points.get(points.size() - 2);
 				boolean hasNonEqualPoints = false;
+				boolean hasSharedNode = false;
 				for (int i = 0; i < points.size(); ++i) {
 					Coord p = points.get(i);
-					if (pass == 1)
+					if (pass == 1) {
 						p.setRemove(false);
-					p = getReplacement(p, way, replacements);
+						if (p.getHighwayCount() >= 2)
+							hasSharedNode = true;
+					}
+					if (p.isReplaced())
+						p = getReplacement(p, way, replacements);
 					if (!cw.isRoad() && (i == 0 || i == points.size() - 1)) {
 						p.setEndOfWay(true);
 					}
@@ -288,23 +300,28 @@ public class WrongAngleFixer {
 					}
 					prev = p;
 				}
-				if (pass == 1 && !hasNonEqualPoints) {
-					waysThatMapToOnePoint.add(way.getId());
-					log.info("all points of way", way.toBrowseURL(), "are rounded to equal map units");
+				if (pass == 1) {
+					if (hasSharedNode)
+						waysWithSharedNodeSet.add(way);
+					if (!hasNonEqualPoints) {
+						waysThatMapToOnePoint.add(way.getId());
+						log.info("all points of way", way.toBrowseURL(), "are rounded to equal map units");
+					}
 				}
 			}
 			// Step 2: collect the line segments that are connected to critical points
 			IdentityHashMap<Coord, CenterOfAngle> centerMap = new IdentityHashMap<>();
 			List<CenterOfAngle> centers = new ArrayList<>(); // needed for ordered processing
 			Map<Coord, Set<Way>> overlaps = new HashMap<>();
+			waysWithSpecialThisPass.clear();
 
 			lastWay = null;
-			for (ConvertedWay cw : convertedWays) {
+			int step2Limit = (pass == 1) ? numConvertedWays : activeCount;
+			for (int idx = 0; idx < step2Limit; idx++) {
+				ConvertedWay cw = convertedWays.get((pass == 1) ? idx : activeIndices[idx]);
 				if (!cw.isValid() || cw.getWay().equals(lastWay))
 					continue;
 				Way way = cw.getWay();
-				if (pass != 1 && !waysWithBearingErrors.contains(way))
-					continue;
 				lastWay = way;
 
 				boolean wayHasSpecialPoints = false;
@@ -347,60 +364,87 @@ public class WrongAngleFixer {
 					}
 					prev = p;
 				}
-				if (pass == 1 && wayHasSpecialPoints)
-					waysWithBearingErrors.add(way);
+				if (wayHasSpecialPoints) {
+					waysWithSpecialThisPass.add(way);
+					if (pass == 1)
+						waysWithBearingErrors.add(way);
+				}
 			}
 			markOverlaps(overlaps, centers);
 			overlaps.clear();
 			// Step 3: Update list of ways with bearing errors or points next to them 
 			if (pass == 1) {
-				lastWay = null;
-				for (ConvertedWay cw : convertedWays) {
-					if (!cw.isValid() || cw.getWay().equals(lastWay))
+				int i = 0;
+				while (i < numConvertedWays) {
+					ConvertedWay cw = convertedWays.get(i);
+					if (!cw.isValid()) {
+						i++;
 						continue;
+					}
 					Way way = cw.getWay();
-					lastWay = way;
-					if (!waysWithBearingErrors.contains(way)) {
+					int runEnd = i + 1;
+					while (runEnd < numConvertedWays) {
+						ConvertedWay nextCw = convertedWays.get(runEnd);
+						if (!nextCw.isValid() || !nextCw.getWay().equals(way))
+							break;
+						runEnd++;
+					}
+					boolean isActive = waysWithBearingErrors.contains(way);
+					if (!isActive && waysWithSharedNodeSet.contains(way)) {
 						List<Coord> points = way.getPoints();
-						boolean hasSharedNode = false;
-						boolean added = false;
-						for (Coord p : points) {
-							if (p.getHighwayCount() >= 2) {
-								hasSharedNode = true;
-								if (centerMap.containsKey(p)) {
-									waysWithBearingErrors.add(way);
-									added = true;
-									break;
-								}
+						for (int k = 0, m = points.size(); k < m; k++) {
+							Coord p = points.get(k);
+							if (p.getHighwayCount() >= 2 && centerMap.containsKey(p)) {
+								waysWithBearingErrors.add(way);
+								isActive = true;
+								break;
 							}
 						}
-						if (hasSharedNode && !added) {
-							waysWithSharedNodes.add(way);
+						if (!isActive) {
+							sharedNodeRuns.add(new int[] { i, runEnd });
 						}
 					}
+					if (isActive) {
+						for (int k = i; k < runEnd; k++) {
+							activeCw[k] = true;
+							activeIndices[activeCount++] = k;
+						}
+					}
+					i = runEnd;
 				}
-			} else if (!centerMap.isEmpty() && !waysWithSharedNodes.isEmpty()) {
+			} else if (!centerMap.isEmpty() && !sharedNodeRuns.isEmpty()) {
+				boolean activatedAny = false;
 				int writeIdx = 0;
-				for (int w = 0, n = waysWithSharedNodes.size(); w < n; w++) {
-					Way way = waysWithSharedNodes.get(w);
-					if (waysWithBearingErrors.contains(way))
-						continue;
+				for (int w = 0, n = sharedNodeRuns.size(); w < n; w++) {
+					int[] run = sharedNodeRuns.get(w);
+					Way way = convertedWays.get(run[0]).getWay();
 					boolean added = false;
 					List<Coord> points = way.getPoints();
-					for (int i = 0, m = points.size(); i < m; i++) {
-						Coord p = points.get(i);
+					for (int k = 0, m = points.size(); k < m; k++) {
+						Coord p = points.get(k);
 						if (p.getHighwayCount() >= 2 && centerMap.containsKey(p)) {
 							waysWithBearingErrors.add(way);
+							for (int j = run[0]; j < run[1]; j++) {
+								activeCw[j] = true;
+							}
+							activatedAny = true;
 							added = true;
 							break;
 						}
 					}
 					if (!added) {
-						waysWithSharedNodes.set(writeIdx++, way);
+						sharedNodeRuns.set(writeIdx++, run);
 					}
 				}
-				if (writeIdx < waysWithSharedNodes.size()) {
-					waysWithSharedNodes.subList(writeIdx, waysWithSharedNodes.size()).clear();
+				if (writeIdx < sharedNodeRuns.size()) {
+					sharedNodeRuns.subList(writeIdx, sharedNodeRuns.size()).clear();
+				}
+				if (activatedAny) {
+					activeCount = 0;
+					for (int k = 0; k < numConvertedWays; k++) {
+						if (activeCw[k])
+							activeIndices[activeCount++] = k;
+					}
 				}
 			}
 			log.info("pass " + pass + ": analysing " + centers.size() + " points with bearing problems.");
@@ -433,10 +477,16 @@ public class WrongAngleFixer {
 			// Step 5: apply the calculated corrections to the ways
 			lastWay = null;
 			boolean lastWayModified = false;
+			boolean lastWayDeactivate = false;
 			ConvertedWay lastConvertedWay = null;
-			for (ConvertedWay cw : convertedWays) {
-				if (!cw.isValid() || !waysWithBearingErrors.contains(cw.getWay()))
+			int newActiveCount = 0;
+			for (int idx = 0; idx < activeCount; idx++) {
+				int cwIdx = activeIndices[idx];
+				ConvertedWay cw = convertedWays.get(cwIdx);
+				if (!cw.isValid()) {
+					activeCw[cwIdx] = false;
 					continue;
+				}
 				Way way = cw.getWay();
 				List<Coord> points = way.getPoints();
 				if (way.equals(lastWay)) {
@@ -446,71 +496,99 @@ public class WrongAngleFixer {
 						if (cw.isReversed() != lastConvertedWay.isReversed())
 							Collections.reverse(points);
 					}
+					if (lastWayDeactivate) {
+						activeCw[cwIdx] = false;
+					} else {
+						activeIndices[newActiveCount++] = cwIdx;
+					}
 					continue;
 				}
 				lastWay = way;
 				lastConvertedWay = cw;
 				lastWayModified = false;
-				// loop backwards in O(N) using step5Kept (stored in reverse order)
-				step5Kept.clear();
+				// Fast scan: skip compaction if no point is marked to remove or replaced
+				boolean needsUpdate = false;
 				for (int i = points.size() - 1; i >= 0; i--) {
 					Coord p = points.get(i);
-					if (p.isToRemove()) {
+					if (p.isToRemove() || p.isReplaced()) {
+						needsUpdate = true;
+						break;
+					}
+				}
+				if (needsUpdate) {
+					// loop backwards in O(N) using step5Kept (stored in reverse order)
+					step5Kept.clear();
+					for (int i = points.size() - 1; i >= 0; i--) {
+						Coord p = points.get(i);
+						if (p.isToRemove()) {
+							if (pass >= maxPass - 1) {
+								log.warn("removed point in last pass.", way.getBasicLogInformation(), p);
+							}
+							anotherPassRequired = true;
+							lastWayModified = true;
+							if (i > 0 && !step5Kept.isEmpty()
+									&& points.get(i - 1) == step5Kept.get(step5Kept.size() - 1)) {
+								// special case: handle micro loop
+								step5Kept.remove(step5Kept.size() - 1);
+							}
+							continue;
+						}
+						// check if this point is to be replaced because
+						// it was previously moved
+						Coord replacement = p.isReplaced() ? getReplacement(p, way, replacements) : p;
+						if (p == replacement) {
+							step5Kept.add(p);
+							continue;
+						}
+						
+						if (p.isViaNodeOfRestriction()) {
+							// make sure that we find the restriction with the new coord instance
+							replacement.setViaNodeOfRestriction(true);
+							p.setViaNodeOfRestriction(false);
+						}
+						p = replacement;
 						if (pass >= maxPass - 1) {
-							log.warn("removed point in last pass.", way.getBasicLogInformation(), p);
+							log.warn("changed point in last pass.", way.getBasicLogInformation(), p);
 						}
-						anotherPassRequired = true;
+						if (p.getHighwayCount() >= 2)
+							numNodesMerged++;
 						lastWayModified = true;
-						if (i > 0 && !step5Kept.isEmpty()
-								&& points.get(i - 1) == step5Kept.get(step5Kept.size() - 1)) {
-							// special case: handle micro loop
-							step5Kept.remove(step5Kept.size() - 1);
+						boolean dupRight = !step5Kept.isEmpty() && step5Kept.get(step5Kept.size() - 1) == p;
+						boolean dupLeft = i - 1 >= 0 && points.get(i - 1) == p;
+						if (dupRight) {
+							anotherPassRequired = true;
+							if (dupLeft) {
+								step5Kept.remove(step5Kept.size() - 1);
+							}
+						} else if (dupLeft) {
+							anotherPassRequired = true;
+						} else {
+							step5Kept.add(p);
 						}
-						continue;
 					}
-					// check if this point is to be replaced because
-					// it was previously moved
-					Coord replacement = getReplacement(p, way, replacements);
-					if (p == replacement) {
-						step5Kept.add(p);
-						continue;
-					}
-					
-					if (p.isViaNodeOfRestriction()) {
-						// make sure that we find the restriction with the new coord instance
-						replacement.setViaNodeOfRestriction(true);
-						p.setViaNodeOfRestriction(false);
-					}
-					p = replacement;
-					if (pass >= maxPass - 1) {
-						log.warn("changed point in last pass.", way.getBasicLogInformation(), p);
-					}
-					if (p.getHighwayCount() >= 2)
-						numNodesMerged++;
-					lastWayModified = true;
-					boolean dupRight = !step5Kept.isEmpty() && step5Kept.get(step5Kept.size() - 1) == p;
-					boolean dupLeft = i - 1 >= 0 && points.get(i - 1) == p;
-					if (dupRight) {
-						anotherPassRequired = true;
-						if (dupLeft) {
-							step5Kept.remove(step5Kept.size() - 1);
+					if (lastWayModified) {
+						points.clear();
+						for (int k = step5Kept.size() - 1; k >= 0; k--) {
+							points.add(step5Kept.get(k));
 						}
-					} else if (dupLeft) {
-						anotherPassRequired = true;
-					} else {
-						step5Kept.add(p);
+					}
+					if (lastWayModified && cw.isRoad()) {
+						modifiedRoads.put(way.getId(), cw);
 					}
 				}
-				if (lastWayModified) {
-					points.clear();
-					for (int k = step5Kept.size() - 1; k >= 0; k--) {
-						points.add(step5Kept.get(k));
-					}
-				}
-				if (lastWayModified && cw.isRoad()) {
-					modifiedRoads.put(way.getId(), cw);
+				// Deactivate isolated ways (no shared nodes) once they have neither
+				// bearing errors nor modifications on this pass.
+				lastWayDeactivate = !lastWayModified
+						&& !waysWithSpecialThisPass.contains(way)
+						&& !waysWithSharedNodeSet.contains(way);
+				if (lastWayDeactivate) {
+					activeCw[cwIdx] = false;
+					waysWithBearingErrors.remove(way);
+				} else {
+					activeIndices[newActiveCount++] = cwIdx;
 				}
 			}
+			activeCount = newActiveCount;
 			if (extraPass) {
 				anotherPassRequired = false;
 				break;
