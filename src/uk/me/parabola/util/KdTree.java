@@ -30,14 +30,21 @@ import uk.me.parabola.imgfmt.app.Coord;
  */
 public class KdTree <T extends Locatable> {
 	private static final boolean ROOT_NODE_USES_LONGITUDE = false;
+	private static final double DEG_PER_HP = 360.0 / (1L << 30);
+	private static final double HP_PER_DEG = (1L << 30) / 360.0;
 	
 	private class KdNode {
 		T point;
+		final int hpLat;
+		final int hpLon;
 		KdNode left;
 		KdNode right;
 
 		KdNode(T p) {
 			point = p;
+			Coord c = p.getLocation();
+			hpLat = c.getHighPrecLat();
+			hpLon = c.getHighPrecLon();
 		}
 	}
 	// the tree root
@@ -49,10 +56,19 @@ public class KdTree <T extends Locatable> {
     private T nextPoint;
     private double minDist;
     private double maxDist;
+    private double maxDistLo;
+    private double maxDistHi;
+    private int queryHpLat;
+    private int queryHpLon;
+    private int maxLatHp;
+    private int maxLonHp;
+    private int maxLonHpOuter;
     private double queryLatDeg;
     private double queryLonDeg;
     private double queryCosLat;
     private double queryMinCosLat;
+    private double queryMinCosLatSq;
+    private double queryMaxCosLatSq;
     private Collection<T> resultCollection;
 
     /**
@@ -239,14 +255,77 @@ public class KdTree <T extends Locatable> {
 		this.maxDist = maxDistDeg * maxDistDeg; // convert maxDist in meter to distanceInDegreesSquared
 		this.resultCollection = out;
 		Coord c = p.getLocation();
+		queryHpLat = c.getHighPrecLat();
+		queryHpLon = c.getHighPrecLon();
 		queryLatDeg = c.getLatDegrees();
 		queryLonDeg = c.getLonDegrees();
 		double absLat = Math.abs(queryLatDeg);
 		queryCosLat = Math.cos(Math.PI / 180 * absLat);
 		double maxLat = absLat + maxDistDeg;
 		queryMinCosLat = maxLat >= 90.0 ? 0.0 : Math.cos(Math.PI / 180 * maxLat);
-		findClosePointsRecursive(c, root, ROOT_NODE_USES_LONGITUDE);
+		if (absLat < 89.0 && maxDistDeg < 1.0 && Math.abs(queryLonDeg) < 178.0 && queryMinCosLat > 1e-6) {
+			double minLat = Math.max(0.0, absLat - maxDistDeg);
+			double maxCosLat = Math.cos(Math.PI / 180 * minLat);
+			queryMinCosLatSq = queryMinCosLat * queryMinCosLat;
+			queryMaxCosLatSq = maxCosLat * maxCosLat;
+			maxDistLo = this.maxDist * (1.0 - 1e-9);
+			maxDistHi = this.maxDist * (1.0 + 1e-9);
+			maxLatHp = (int) Math.ceil(maxDistDeg * HP_PER_DEG) + 2;
+			maxLonHp = (int) Math.ceil((maxDistDeg / queryCosLat) * HP_PER_DEG) + 2;
+			maxLonHpOuter = (int) Math.ceil((maxDistDeg / queryMinCosLat) * HP_PER_DEG) + 2;
+			findClosePointsFast(c, root, ROOT_NODE_USES_LONGITUDE);
+		} else {
+			findClosePointsRecursive(c, root, ROOT_NODE_USES_LONGITUDE);
+		}
 		this.resultCollection = null;
+	}
+
+	private void findClosePointsFast(Coord p, KdNode tree, boolean useLongitude) {
+		if (tree == null)
+			return;
+		if (tree.left == null && tree.right == null) {
+			checkCloseNodeFast(tree, p);
+			return;
+		}
+		int diff = useLongitude ? (queryHpLon - tree.hpLon) : (queryHpLat - tree.hpLat);
+		boolean smaller = diff < 0;
+		findClosePointsFast(p, smaller ? tree.left : tree.right, !useLongitude);
+
+		checkCloseNodeFast(tree, p);
+
+		int absDiff = smaller ? -diff : diff;
+		int limit = useLongitude ? maxLonHp : maxLatHp;
+		if (absDiff <= limit) {
+			findClosePointsFast(p, smaller ? tree.right : tree.left, !useLongitude);
+		}
+	}
+
+	private void checkCloseNodeFast(KdNode tree, Coord p) {
+		int dLatHp = tree.hpLat - queryHpLat;
+		if (dLatHp < 0)
+			dLatHp = -dLatHp;
+		if (dLatHp > maxLatHp)
+			return;
+		int dLonHp = tree.hpLon - queryHpLon;
+		if (dLonHp < 0)
+			dLonHp = -dLonHp;
+		if (dLonHp > maxLonHpOuter)
+			return;
+		double dLatDeg = dLatHp * DEG_PER_HP;
+		double dLatSq = dLatDeg * dLatDeg;
+		if (dLatSq > maxDistHi)
+			return;
+		double dLonDeg = dLonHp * DEG_PER_HP;
+		double dLonSq = dLonDeg * dLonDeg;
+		if (dLatSq + dLonSq * queryMinCosLatSq > maxDistHi)
+			return;
+		if (dLatSq + dLonSq * queryMaxCosLatSq <= maxDistLo) {
+			resultCollection.add(tree.point);
+			return;
+		}
+		if (tree.point.getLocation().distanceInDegreesSquared(p) <= maxDist) {
+			resultCollection.add(tree.point);
+		}
 	}
 
 	private double axisDistSq(Coord nodeLoc, boolean useLongitude) {

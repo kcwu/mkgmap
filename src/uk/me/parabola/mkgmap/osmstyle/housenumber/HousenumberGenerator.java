@@ -1647,22 +1647,24 @@ public class HousenumberGenerator {
 	private static class RoadSegmentIndex {
 		private final KdTree<RoadPoint> kdTree = new KdTree<>();
 		private final Int2ObjectOpenHashMap<List<RoadPoint>> nodeId2RoadPointMap = new Int2ObjectOpenHashMap<>(); 
+		private final HashMap<String, Integer> streetNameToId = new HashMap<>();
+		private MapRoad[] roadsByIdx;
+		private double[][] roadSegLen;
 		private final double range;
 		private final double maxSegmentLength;
 		private final double kdSearchRange;
 		private final List<RoadPoint> kdScratch = new ArrayList<>();
+		private long[] keyBuf = new long[128];
 
 		private static class RoadPoint implements Locatable{
 			final Coord p;
-			final MapRoad r;
-			final int segment;
-			final int partOfSeg;
+			final long roadSegKey;
+			final int streetId;
 			
-			public RoadPoint(MapRoad road, Coord co, int s, int part) {
+			public RoadPoint(Coord co, int roadIdx, int effSegment, int streetId) {
 				this.p = co;
-				this.r = road;
-				this.segment = s;
-				this.partOfSeg = part;
+				this.roadSegKey = ((long) roadIdx << 32) | (effSegment & 0xffffffffL);
+				this.streetId = streetId;
 			}
 			@Override
 			public Coord getLocation() {
@@ -1670,8 +1672,24 @@ public class HousenumberGenerator {
 			}
 			@Override
 			public String toString() {
-				return r + " " + segment + " " + partOfSeg;
+				return (roadSegKey >>> 32) + " " + ((int) roadSegKey);
 			}
+		}
+
+		private static String foldStreetName(String s) {
+			int len = s.length();
+			char[] buf = null;
+			for (int i = 0; i < len; i++) {
+				char c = s.charAt(i);
+				char folded = Character.toLowerCase(Character.toUpperCase(c));
+				if (folded != c) {
+					if (buf == null) {
+						buf = s.toCharArray();
+					}
+					buf[i] = folded;
+				}
+			}
+			return buf == null ? s : new String(buf);
 		}
 
 		public RoadSegmentIndex(List<MapRoad> roads, double rangeInMeter) {
@@ -1699,58 +1717,105 @@ public class HousenumberGenerator {
 		}
 
 		public void build(List<MapRoad> roads) {
-			List<RoadPoint> treePoints = new ArrayList<>();
+			List<MapRoad> activeRoads = new ArrayList<>(roads.size());
 			for (MapRoad road : roads) {
 				if (road.isSkipHousenumberProcessing())
 					continue;
-				List<Coord> points = road.getPoints();
-				if (points.size() < 2)
+				if (road.getPoints().size() < 2)
 					continue;
+				activeRoads.add(road);
+			}
+			// Sort by roadId so roadIdx order matches Integer.compare(o1.r.getRoadId(), o2.r.getRoadId())
+			activeRoads.sort((r1, r2) -> Integer.compare(r1.getRoadId(), r2.getRoadId()));
+			int numRoads = activeRoads.size();
+			roadsByIdx = activeRoads.toArray(new MapRoad[numRoads]);
+			roadSegLen = new double[numRoads][];
 
-				for (int i = 0; i + 1 < points.size(); i++) {
+			List<RoadPoint> treePoints = new ArrayList<>();
+			for (int roadIdx = 0; roadIdx < numRoads; roadIdx++) {
+				MapRoad road = roadsByIdx[roadIdx];
+				List<Coord> points = road.getPoints();
+				int numSegs = points.size() - 1;
+				double[] segLens = new double[numSegs];
+				roadSegLen[roadIdx] = segLens;
+
+				String street = road.getStreet();
+				int streetId = 0;
+				if (street != null) {
+					String folded = foldStreetName(street);
+					Integer existing = streetNameToId.get(folded);
+					if (existing == null) {
+						streetId = streetNameToId.size() + 1;
+						streetNameToId.put(folded, streetId);
+					} else {
+						streetId = existing;
+					}
+				}
+
+				for (int i = 0; i < numSegs; i++) {
 					Coord c1 = points.get(i);
 					Coord c2 = points.get(i + 1);
-					int part = 0;
-					addRoadPoint(new RoadPoint(road, c1, i, part++), treePoints);
+					double segLen = c1.distance(c2);
+					segLens[i] = segLen;
+					addRoadPoint(new RoadPoint(c1, roadIdx, i, streetId), treePoints);
 					while (true) {
-						double segLen = c1.distance(c2);
 						double frac = maxSegmentLength / segLen;
 						if (frac >= 1)
 							break;
 						// if points are not close enough, add extra point
 						c1 = c1.makeBetweenPoint(c2, frac);
-						addRoadPoint(new RoadPoint(road, c1, i, part++), treePoints);
+						addRoadPoint(new RoadPoint(c1, roadIdx, i, streetId), treePoints);
+						segLen = c1.distance(c2);
 					}
 				}
 				int last = points.size() - 1;
-				addRoadPoint(new RoadPoint(road, points.get(last), last, -1), treePoints);
+				addRoadPoint(new RoadPoint(points.get(last), roadIdx, last - 1, streetId), treePoints);
 			}
 			kdTree.buildBalanced(treePoints);
 		}
-		
-		public List<RoadPoint> getCLoseRoadPoints(HousenumberElem house) {
+
+		private int collectCloseRoadSegKeys(HousenumberElem house) {
 			kdScratch.clear();
 			kdTree.findClosePoints(house, kdSearchRange, kdScratch);
+			int n = kdScratch.size();
+			if (n == 0)
+				return 0;
+
 			String houseStreet = house.getStreet();
-			List<RoadPoint> result = new ArrayList<>();
-			for (int i = 0, n = kdScratch.size(); i < n; i++) {
+			int houseStreetId;
+			if (houseStreet == null) {
+				houseStreetId = 0;
+			} else {
+				Integer idObj = streetNameToId.get(foldStreetName(houseStreet));
+				houseStreetId = (idObj == null) ? -1 : idObj;
+			}
+
+			int count = 0;
+			long[] buf = keyBuf;
+			for (int i = 0; i < n; i++) {
 				RoadPoint rp = kdScratch.get(i);
 				int id = rp.p.getId();
 				if (id != 0) {
 					List<RoadPoint> shared = nodeId2RoadPointMap.get(id);
 					for (int j = 0, m = shared.size(); j < m; j++) {
 						RoadPoint srp = shared.get(j);
-						if (houseStreet == null || srp.r.getStreet() == null
-								|| houseStreet.equalsIgnoreCase(srp.r.getStreet())) {
-							result.add(srp);
+						if (houseStreetId == 0 || srp.streetId == 0 || srp.streetId == houseStreetId) {
+							if (count == buf.length) {
+								buf = Arrays.copyOf(buf, buf.length << 1);
+								keyBuf = buf;
+							}
+							buf[count++] = srp.roadSegKey;
 						}
 					}
-				} else if (houseStreet == null || rp.r.getStreet() == null
-						|| houseStreet.equalsIgnoreCase(rp.r.getStreet())) {
-					result.add(rp);
+				} else if (houseStreetId == 0 || rp.streetId == 0 || rp.streetId == houseStreetId) {
+					if (count == buf.length) {
+						buf = Arrays.copyOf(buf, buf.length << 1);
+						keyBuf = buf;
+					}
+					buf[count++] = rp.roadSegKey;
 				}
 			}
-			return result;
+			return count;
 		}
 		
 		/**
@@ -1760,47 +1825,31 @@ public class HousenumberGenerator {
 		 */
 		public HousenumberMatch createHousenumberMatch(HousenumberElem house) {
 			HousenumberMatch closest = new HousenumberMatch(house);
-			List<RoadPoint> closeRoadPoints = getCLoseRoadPoints(house);
-			if (closeRoadPoints.isEmpty())
+			int count = collectCloseRoadSegKeys(house);
+			if (count == 0)
 				return closest;
-			closeRoadPoints.sort((o1,o2)-> {
-					if (o1 == o2)
-						return 0;
-					int d = Integer.compare(o1.r.getRoadId(), o2.r.getRoadId());
-					if (d != 0)
-						return d;
-					d = Integer.compare(o1.segment, o2.segment);
-					if (d != 0)
-						return d; 
-					return Integer.compare(o1.partOfSeg, o2.partOfSeg);
-				}
-			);
+			long[] buf = keyBuf;
+			if (count > 1) {
+				Arrays.sort(buf, 0, count);
+			}
 
 			List<HousenumberMatch> matches = new ArrayList<>(40);
-			BitSet testedSegments = new BitSet();
-			MapRoad lastRoad = null;
+			int lastRoadIdx = -1;
+			long prevKey = -1L;
 			HousenumberMatch hnm = null;
-			for (RoadPoint rp : closeRoadPoints) {
-				if (rp.r != lastRoad) {
+			for (int i = 0; i < count; i++) {
+				long key = buf[i];
+				if (key == prevKey)
+					continue;
+				prevKey = key;
+				int roadIdx = (int) (key >>> 32);
+				int seg = (int) key;
+				if (roadIdx != lastRoadIdx) {
 					hnm = new HousenumberMatch(house);
-					testedSegments.clear();
 					matches.add(hnm);
-					lastRoad = rp.r;
+					lastRoadIdx = roadIdx;
 				}
-				if (rp.partOfSeg >= 0 && !testedSegments.get(rp.segment)) {
-					// rp.p is at start or before end of segment
-					testedSegments.set(rp.segment);
-					checkSegment(hnm, rp.r, rp.segment);
-				}
-				if (rp.partOfSeg < 0) {
-					// rp is at end of road, check (also) the preceding segment
-					if (rp.segment < 1) {
-						log.error("internal error: trying to use invalid roadPoint", rp);
-					} else if (!testedSegments.get(rp.segment - 1)) {
-						testedSegments.set(rp.segment - 1);
-						checkSegment(hnm, rp.r, rp.segment - 1);
-					}
-				}
+				checkSegment(hnm, roadsByIdx[roadIdx], seg, roadSegLen[roadIdx][seg]);
 			}
 			if (matches.isEmpty())
 				return closest; // closest has not yet a road
@@ -1861,12 +1910,19 @@ public class HousenumberGenerator {
 			return best;
 		}
 
-		private static void checkSegment(HousenumberMatch house, MapRoad road, int seg) {
+		private static void checkSegment(HousenumberMatch house, MapRoad road, int seg, double segLen) {
 			Coord cx = house.getLocation();
 			Coord c0 = road.getPoints().get(seg);
 			Coord c1 = road.getPoints().get(seg + 1);
 			double frac = getFrac(c0, c1, cx);
-			double dist = distanceToSegment(c0,c1,cx,frac);
+			double dist;
+			if (frac <= 0) {
+				dist = c0.distance(cx);
+			} else if (frac >= 1) {
+				dist = c1.distance(cx);
+			} else {
+				dist = cx.distToLineSegment(c0, c1, segLen);
+			}
 			if (dist < house.getDistance()) {
 				house.setDistance(dist);
 				house.setRoad(road);
