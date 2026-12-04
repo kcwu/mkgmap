@@ -844,7 +844,14 @@ public class Coord implements Comparable<Coord> {
 	 * @return perpendicular distance in m.
 	 */
 	public double distToLineSegment(Coord a, Coord b){
-		double ab = a.distance(b);
+		return distToLineSegment(a, b, a.distance(b));
+	}
+
+	/**
+	 * Calculate the perpendicular distance to the line through a and b,
+	 * using a precomputed distance {@code ab = a.distance(b)}.
+	 */
+	public double distToLineSegment(Coord a, Coord b, double ab){
 		double ap = a.distance(this);
 		if (ab == 0) {
 			return ap;
