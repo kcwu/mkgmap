@@ -66,7 +66,8 @@ public class ElementSaver {
 
 	// Options
 	private final boolean ignoreTurnRestrictions;
-	private final String[] deadEndArgs;
+	private final short[] deadEndKeys;
+	private final String[] deadEndValues;
 
 	/** name of the tag that contains a ;-separated list of tag names that should be removed after all elements have been processed */
 	public static final short TKM_REMOVETAGS = TagDict.getInstance().xlate("mkgmap:removetags");
@@ -83,7 +84,15 @@ public class ElementSaver {
 		}
 
 		ignoreTurnRestrictions = args.getProperty("ignore-turn-restrictions", false) || !args.containsKey("route");
-		deadEndArgs = args.getProperty("dead-ends", "fixme,FIXME").split(",");
+		String[] deadEndArgs = args.getProperty("dead-ends", "fixme,FIXME").split(",");
+		deadEndKeys = new short[deadEndArgs.length];
+		deadEndValues = new String[deadEndArgs.length];
+		TagDict tagDict = TagDict.getInstance();
+		for (int i = 0; i < deadEndArgs.length; i++) {
+			String[] arg = deadEndArgs[i].split("=", 2);
+			deadEndKeys[i] = tagDict.xlate(arg[0]);
+			deadEndValues[i] = arg.length < 2 || "*".equals(arg[1]) ? "" : arg[1];
+		}
 	}
 
 	/**
@@ -231,12 +240,9 @@ public class ElementSaver {
 
 		for (Node n : nodeMap.values()) {
 			converter.convertNode(n);
-			for (String deadEndArg : deadEndArgs) {
-				String[] arg = deadEndArg.split("=", 2);
-				String key = arg[0];
-				String value = arg.length < 2 || "*".equals(arg[1]) ? "" : arg[1];
-				String tagValue = n.getTag(key);
-				if (tagValue != null && (tagValue.equals(value) || (value.isEmpty()))) {
+			for (int i = 0; i < deadEndKeys.length; i++) {
+				String tagValue = n.getTag(deadEndKeys[i]);
+				if (tagValue != null && (deadEndValues[i].isEmpty() || tagValue.equals(deadEndValues[i]))) {
 					Coord location = n.getLocation();
 					if (location != null)
 						location.setSkipDeadEndCheck(true);
