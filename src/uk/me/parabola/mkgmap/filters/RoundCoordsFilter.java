@@ -82,42 +82,51 @@ public class RoundCoordsFilter implements MapFilter {
 					newP.setNumberNode(keepNumberNode);
 					newP.preserved(p.preserved() || keepNumberNode);					
 				} else { // find best match, used only with contour lines so far
-					Coord a = coords.get(i -1);
-					Coord b = coords.get(i +1);
+					int pLat = p.getLatitude();
+					int pLon = p.getLongitude();
+					int lat0 = pLat & mask;
+					int lon0 = pLon & mask;
+					if (lat0 == pLat && lon0 == pLon
+							&& (lat0 << Coord.DELTA_SHIFT) == p.getHighPrecLat()
+							&& (lon0 << Coord.DELTA_SHIFT) == p.getHighPrecLon()) {
+						newP = new Coord(lat0, lon0);
+					} else {
+						Coord a = coords.get(i - 1);
+						Coord b = coords.get(i + 1);
+						double ab = a.distance(p);
+						double bc = p.distance(b);
 
-					// point 0,0
-					int lat = p.getLatitude() & mask;
-					int lon = p.getLongitude() & mask;
-					newP = new Coord(lat, lon);
-					double minDistortion = calcDistortion(newP, a, p, b);
+						// point 0,0
+						newP = new Coord(lat0, lon0);
+						double minDistortion = calcDistortion(newP, a, p, b, ab, bc);
 
-					Coord testP;
-					double testDistortion;
+						Coord testP;
+						double testDistortion;
 
-					// point 0,1
-					lon = (p.getLongitude() + full) & mask;
-					testP = new Coord(lat, lon);
-					testDistortion = calcDistortion(testP, a, p, b);
-					if (testDistortion < minDistortion) {
-						minDistortion = testDistortion;
-						newP = testP;
-					}
+						// point 0,1
+						int lon1 = (pLon + full) & mask;
+						testP = new Coord(lat0, lon1);
+						testDistortion = calcDistortion(testP, a, p, b, ab, bc);
+						if (testDistortion < minDistortion) {
+							minDistortion = testDistortion;
+							newP = testP;
+						}
 
-					// point 1,1
-					lat = (p.getLatitude() + full) & mask;
-					testP = new Coord(lat, lon);
-					testDistortion = calcDistortion(testP, a, p, b);
-					if (testDistortion < minDistortion) {
-						minDistortion = testDistortion;
-						newP = testP;
-					}
+						// point 1,1
+						int lat1 = (pLat + full) & mask;
+						testP = new Coord(lat1, lon1);
+						testDistortion = calcDistortion(testP, a, p, b, ab, bc);
+						if (testDistortion < minDistortion) {
+							minDistortion = testDistortion;
+							newP = testP;
+						}
 
-					// point 1,0
-					lon = p.getLongitude() & mask;
-					testP = new Coord(lat, lon);
-					testDistortion = calcDistortion(testP, a, p, b);
-					if (testDistortion < minDistortion) {
-						newP = testP;
+						// point 1,0
+						testP = new Coord(lat1, lon0);
+						testDistortion = calcDistortion(testP, a, p, b, ab, bc);
+						if (testDistortion < minDistortion) {
+							newP = testP;
+						}
 					}
 
 					newP.setNumberNode(keepNumberNode);
@@ -157,8 +166,8 @@ public class RoundCoordsFilter implements MapFilter {
 	 * @return a value that measures the distortion, lower value means less
 	 *         distortion
 	 */
-	private static double calcDistortion(Coord roundedMid, Coord before, Coord mid, Coord after) {
+	private static double calcDistortion(Coord roundedMid, Coord before, Coord mid, Coord after, double ab, double bc) {
 		// distances are a simple measure
-		return roundedMid.shortestDistToLineSegment(before, mid) + roundedMid.shortestDistToLineSegment(mid, after);
+		return roundedMid.shortestDistToLineSegment(before, mid, ab) + roundedMid.shortestDistToLineSegment(mid, after, bc);
 	}
 }

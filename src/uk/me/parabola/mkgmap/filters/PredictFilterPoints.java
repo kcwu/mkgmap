@@ -51,7 +51,8 @@ public class PredictFilterPoints {
 
 		int numPoints = 0;
 		int lastLat = 0, lastLon = 0;
-		for (Coord p : points) {
+		for (int i = 0, n = points.size(); i < n; i++) {
+			Coord p = points.get(i);
 //			final int lat = (p.getHighPrecLat() + half) & mask;
 //			final int lon = (p.getHighPrecLon() + half) & mask;
 			final int lat = (p.getLatitude() + half) & mask;

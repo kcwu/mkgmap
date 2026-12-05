@@ -252,19 +252,28 @@ public class MapArea implements MapDataSource {
 			distShapesIntoNewAreas(addedAreas, mapAreas[0]);
 		} else {
 			for (MapShape e : this.shapes) {
-				Area shapeBounds = e.getBounds();
-				if (splitPolygonsIntoArea || shapeBounds.getMaxDimension() > maxSize) {
+				int sMinLat = e.getMinLat();
+				int sMaxLat = e.getMaxLat();
+				if (sMaxLat == sMinLat)
+					sMaxLat = sMinLat + 1;
+				int sMinLong = e.getMinLong();
+				int sMaxLong = e.getMaxLong();
+				if (sMaxLong == sMinLong)
+					sMaxLong = sMinLong + 1;
+				int sHeight = sMaxLat - sMinLat;
+				int sWidth = sMaxLong - sMinLong;
+				if (splitPolygonsIntoArea || Math.max(sHeight, sWidth) > maxSize) {
 					splitIntoAreas(mapAreas, e);
 					continue;
 				}
 				int areaIndex = pickArea(mapAreas, e, xbaseHp, ybaseHp, nx, ny, dxHp, dyHp);
-				if (areas[areaIndex].contains(shapeBounds)) {
+				if (areas[areaIndex].contains(sMinLat, sMinLong, sMaxLat, sMaxLong)) {
 					mapAreas[areaIndex].addShape(e);
-				} else if (shapeBounds.getHeight() <= maxHeight && shapeBounds.getWidth() <= maxWidth) {
+				} else if (sHeight <= maxHeight && sWidth <= maxWidth) {
 					// this polygon is partially outside the subdivision, but won't exceed the allowable offsets
 					mapAreas[areaIndex].addShape(e);
 				} else {
-					MapArea largeObjectArea = new MapArea(shapeBounds, areaResolution, true); // use splitIntoAreas to deal with overflow
+					MapArea largeObjectArea = new MapArea(e.getBounds(), areaResolution, true); // use splitIntoAreas to deal with overflow
 					largeObjectArea.addShape(e);
 					addedAreas.add(largeObjectArea);
 				}
@@ -284,14 +293,21 @@ public class MapArea implements MapDataSource {
 			distLinesIntoNewAreas(addedAreas, mapAreas[0]);
 		} else {
 			for (MapLine l : this.lines) {
-				// Drop any zero sized lines.
-				if (!(l instanceof MapRoad) && l.getRect().height <= 0 && l.getRect().width <= 0)
+				int lMinLat = l.getMinLat();
+				int rawMaxLat = l.getMaxLat();
+				int lMinLong = l.getMinLong();
+				int rawMaxLong = l.getMaxLong();
+				// Drop any zero sized lines (matching getRect().height <= 0 && getRect().width <= 0).
+				if (!(l instanceof MapRoad) && rawMaxLat <= lMinLat && rawMaxLong <= lMinLong)
 					continue;
-				Area lineBounds = l.getBounds();
+				int lMaxLat = (rawMaxLat == lMinLat) ? lMinLat + 1 : rawMaxLat;
+				int lMaxLong = (rawMaxLong == lMinLong) ? lMinLong + 1 : rawMaxLong;
+				int lHeight = lMaxLat - lMinLat;
+				int lWidth = lMaxLong - lMinLong;
 				int areaIndex = pickArea(mapAreas, l, xbaseHp, ybaseHp, nx, ny, dxHp, dyHp);
-				if ((lineBounds.getHeight() > maxHeight || lineBounds.getWidth() > maxWidth) &&
-				    !areas[areaIndex].contains(lineBounds)) {
-					MapArea largeObjectArea = new MapArea(lineBounds, areaResolution, false);
+				if ((lHeight > maxHeight || lWidth > maxWidth) &&
+				    !areas[areaIndex].contains(lMinLat, lMinLong, lMaxLat, lMaxLong)) {
+					MapArea largeObjectArea = new MapArea(l.getBounds(), areaResolution, false);
 					largeObjectArea.addLine(l);
 					addedAreas.add(largeObjectArea);
 					continue;
@@ -663,7 +679,7 @@ public class MapArea implements MapDataSource {
 	 */
 	private void addLine(MapLine l) {
 		lines.add(l);
-		addToBounds(l.getBounds());
+		addToBounds(l.getMinLat(), l.getMinLong(), l.getMaxLat(), l.getMaxLong());
 		addSize(l, l.hasExtendedType()? XT_LINE_KIND : LINE_KIND);
 	}
 
@@ -674,8 +690,23 @@ public class MapArea implements MapDataSource {
 	 */
 	private void addShape(MapShape s) {
 		shapes.add(s);
-		addToBounds(s.getBounds());
+		addToBounds(s.getMinLat(), s.getMinLong(), s.getMaxLat(), s.getMaxLong());
 		addSize(s, s.hasExtendedType()? XT_SHAPE_KIND : SHAPE_KIND);
+	}
+
+	private void addToBounds(int aMinLat, int aMinLong, int aMaxLat, int aMaxLong) {
+		if (aMaxLat == aMinLat)
+			aMaxLat = aMinLat + 1;
+		if (aMaxLong == aMinLong)
+			aMaxLong = aMinLong + 1;
+		if (aMinLat < minLat)
+			minLat = aMinLat;
+		if (aMaxLat > maxLat)
+			maxLat = aMaxLat;
+		if (aMinLong < minLon)
+			minLon = aMinLong;
+		if (aMaxLong > maxLon)
+			maxLon = aMaxLong;
 	}
 
 	/**
@@ -748,8 +779,17 @@ public class MapArea implements MapDataSource {
 			int nx, int ny,
 			int dxHp, int dyHp)
 	{
-		int x = e.getLocation().getHighPrecLon();
-		int y = e.getLocation().getHighPrecLat();
+		int x;
+		int y;
+		if (e instanceof MapLine) {
+			MapLine ml = (MapLine) e;
+			x = ((ml.getMinLong() + ml.getMaxLong()) / 2) << Coord.DELTA_SHIFT;
+			y = ((ml.getMinLat() + ml.getMaxLat()) / 2) << Coord.DELTA_SHIFT;
+		} else {
+			Coord loc = e.getLocation();
+			x = loc.getHighPrecLon();
+			y = loc.getHighPrecLat();
+		}
 		int xcell = (x - xbaseHp) / dxHp;
 		int ycell = (y - ybaseHp) / dyHp;
 

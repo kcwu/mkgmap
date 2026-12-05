@@ -250,6 +250,13 @@ public class Area {
 				&& other.getMaxLong() <= maxLong;
 	}
 
+	public final boolean contains(int oMinLat, int oMinLong, int oMaxLat, int oMaxLong) {
+		return oMinLat >= minLat
+				&& oMaxLat <= maxLat
+				&& oMinLong >= minLong
+				&& oMaxLong <= maxLong;
+	}
+
 	/**
 	 * @param co a coord
 	 * @return true if co is inside the Area and doesn't touch the boundary

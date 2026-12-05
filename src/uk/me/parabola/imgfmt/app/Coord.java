@@ -883,6 +883,14 @@ public class Coord implements Comparable<Coord> {
 	 * @return distance in m
 	 */
 	public double shortestDistToLineSegment(Coord a, Coord b){
+		return shortestDistToLineSegment(a, b, -1.0);
+	}
+
+	/**
+	 * Calculate distance to rhumb line segment a-b, optionally reusing a
+	 * precomputed segment length {@code ab} (pass negative to compute on demand).
+	 */
+	public double shortestDistToLineSegment(Coord a, Coord b, double ab){
 		int aLon = a.getHighPrecLon();
 		int bLon = b.getHighPrecLon();
 		int aLat = a.getHighPrecLat();
@@ -915,7 +923,7 @@ public class Coord implements Comparable<Coord> {
 		} else if (frac >= 1) {
 			distance = b.distance(this);
 		} else {
-			distance = this.distToLineSegment(a, b);
+			distance = ab >= 0.0 ? this.distToLineSegment(a, b, ab) : this.distToLineSegment(a, b);
 		}
 		return distance;
 	}

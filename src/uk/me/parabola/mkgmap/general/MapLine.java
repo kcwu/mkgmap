@@ -157,6 +157,22 @@ public class MapLine extends MapElement {
 			maxLong = lon;
 	}
 
+	public int getMinLat() {
+		return minLat;
+	}
+
+	public int getMaxLat() {
+		return maxLat;
+	}
+
+	public int getMinLong() {
+		return minLong;
+	}
+
+	public int getMaxLong() {
+		return maxLong;
+	}
+
 	/**
 	 * Get the region that this element covers.
 	 *

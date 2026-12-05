@@ -1653,8 +1653,30 @@ public class HousenumberGenerator {
 		private final double range;
 		private final double maxSegmentLength;
 		private final double kdSearchRange;
+		// reused buffers for collectCloseRoadSegKeys() / createHousenumberMatch()
 		private final List<RoadPoint> kdScratch = new ArrayList<>();
 		private long[] keyBuf = new long[128];
+		private final List<RoadCandidate> candidatePool = new ArrayList<>(40);
+		private final List<RoadCandidate> candidates = new ArrayList<>(40);
+		private static final double HP_PER_METER = (360.0 / Coord.U) * ((1L << 30) / 360.0);
+		private static final Comparator<RoadCandidate> CAND_BY_DIST = (o1, o2) -> {
+			if (o1 == o2)
+				return 0;
+			int d = Double.compare(o1.distance, o2.distance);
+			if (d != 0)
+				return d;
+			d = Integer.compare(o1.segment, o2.segment);
+			if (d != 0)
+				return d;
+			return Integer.compare(o1.road.getRoadId(), o2.road.getRoadId());
+		};
+
+		private static class RoadCandidate {
+			MapRoad road;
+			double distance;
+			int segment;
+			double segmentFrac;
+		}
 
 		private static class RoadPoint implements Locatable{
 			final Coord p;
@@ -1824,19 +1846,31 @@ public class HousenumberGenerator {
 		 * @return null if no road was found, else a {@link HousenumberMatch} instance 
 		 */
 		public HousenumberMatch createHousenumberMatch(HousenumberElem house) {
-			HousenumberMatch closest = new HousenumberMatch(house);
 			int count = collectCloseRoadSegKeys(house);
 			if (count == 0)
-				return closest;
+				return new HousenumberMatch(house); // no road
 			long[] buf = keyBuf;
 			if (count > 1) {
 				Arrays.sort(buf, 0, count);
 			}
 
-			List<HousenumberMatch> matches = new ArrayList<>(40);
+			Coord cx = house.getLocation();
+			int cxLatHp = cx.getHighPrecLat();
+			int cxLonHp = cx.getHighPrecLon();
+			double absLatDeg = Math.abs(cx.getLatDegrees());
+			boolean canBboxPrune = absLatDeg < 88.0 && Math.abs(cx.getLonDegrees()) < 178.0;
+			double invMinCos = canBboxPrune ? 1.0 / Math.cos((Math.PI / 180.0) * (absLatDeg + 0.5)) : 0.0;
+
+			candidates.clear();
 			int lastRoadIdx = -1;
 			long prevKey = -1L;
-			HousenumberMatch hnm = null;
+			RoadCandidate cand = null;
+			MapRoad curRoad = null;
+			List<Coord> curPoints = null;
+			double[] curSegLens = null;
+			int bestDistLatHp = Integer.MAX_VALUE;
+			int bestDistLonHp = Integer.MAX_VALUE;
+
 			for (int i = 0; i < count; i++) {
 				long key = buf[i];
 				if (key == prevKey)
@@ -1845,57 +1879,124 @@ public class HousenumberGenerator {
 				int roadIdx = (int) (key >>> 32);
 				int seg = (int) key;
 				if (roadIdx != lastRoadIdx) {
-					hnm = new HousenumberMatch(house);
-					matches.add(hnm);
+					int idx = candidates.size();
+					if (idx < candidatePool.size()) {
+						cand = candidatePool.get(idx);
+					} else {
+						cand = new RoadCandidate();
+						candidatePool.add(cand);
+					}
+					curRoad = roadsByIdx[roadIdx];
+					curPoints = curRoad.getPoints();
+					curSegLens = roadSegLen[roadIdx];
+					cand.road = curRoad;
+					cand.distance = Double.POSITIVE_INFINITY;
+					cand.segment = -1;
+					cand.segmentFrac = 0;
+					candidates.add(cand);
 					lastRoadIdx = roadIdx;
+					bestDistLatHp = Integer.MAX_VALUE;
+					bestDistLonHp = Integer.MAX_VALUE;
 				}
-				checkSegment(hnm, roadsByIdx[roadIdx], seg, roadSegLen[roadIdx][seg]);
+				Coord c0 = curPoints.get(seg);
+				Coord c1 = curPoints.get(seg + 1);
+				if (canBboxPrune && bestDistLatHp != Integer.MAX_VALUE) {
+					int lat0 = c0.getHighPrecLat();
+					int lat1 = c1.getHighPrecLat();
+					int minLat = lat0 < lat1 ? lat0 : lat1;
+					int maxLat = lat0 < lat1 ? lat1 : lat0;
+					if (cxLatHp < minLat - bestDistLatHp || cxLatHp > maxLat + bestDistLatHp) {
+						continue;
+					}
+					int lon0 = c0.getHighPrecLon();
+					int lon1 = c1.getHighPrecLon();
+					int minLon = lon0 < lon1 ? lon0 : lon1;
+					int maxLon = lon0 < lon1 ? lon1 : lon0;
+					if (cxLonHp < minLon - bestDistLonHp || cxLonHp > maxLon + bestDistLonHp) {
+						continue;
+					}
+				}
+				double frac = getFrac(c0, c1, cx);
+				double dist;
+				if (frac <= 0) {
+					dist = c0.distance(cx);
+				} else if (frac >= 1) {
+					dist = c1.distance(cx);
+				} else {
+					dist = cx.distToLineSegment(c0, c1, curSegLens[seg]);
+				}
+				if (dist < cand.distance) {
+					cand.distance = dist;
+					cand.segment = seg;
+					cand.segmentFrac = frac;
+					if (canBboxPrune && dist < 5000.0) {
+						double latHp = dist * HP_PER_METER;
+						bestDistLatHp = (int) Math.ceil(latHp) + 4;
+						bestDistLonHp = (int) Math.ceil(latHp * invMinCos) + 4;
+					}
+				}
 			}
-			if (matches.isEmpty())
-				return closest; // closest has not yet a road
+			if (candidates.isEmpty())
+				return new HousenumberMatch(house); // no road
 			
-			matches.sort(new HousenumberGenerator.HousenumberMatchByDistComparator());
-			closest = matches.get(0);
-			closest = checkAngle(closest, matches);
+			candidates.sort(CAND_BY_DIST);
+			RoadCandidate closestCand = checkAngleCandidate(cx, candidates.get(0), candidates);
+			HousenumberMatch closest = new HousenumberMatch(house);
+			closest.setDistance(closestCand.distance);
+			closest.setRoad(closestCand.road);
+			closest.setSegment(closestCand.segment);
+			closest.setSegmentFrac(closestCand.segmentFrac);
 			closest.calcRoadSide();
-			HousenumberMatch bestMatchingName = null; 
-			if (closest.getStreet() != null && closest.getStreet().equalsIgnoreCase(closest.getRoad().getStreet()))
-				bestMatchingName = closest;
+
+			RoadCandidate bestMatchingCand = null;
+			String houseStreet = house.getStreet();
+			if (houseStreet != null && houseStreet.equalsIgnoreCase(closestCand.road.getStreet()))
+				bestMatchingCand = closestCand;
 			
-			for (HousenumberMatch altHouse : matches) {
-				if (altHouse.getDistance() >= MAX_DISTANCE_TO_ROAD)
+			for (int i = 0, n = candidates.size(); i < n; i++) {
+				RoadCandidate altCand = candidates.get(i);
+				if (altCand.distance >= MAX_DISTANCE_TO_ROAD)
 					break;
-				if (altHouse.getRoad() != closest.getRoad()) {
-					if (house.getStreet() != null && altHouse.getDistance() > closest.getDistance()) {
-						if (house.getStreet().equalsIgnoreCase(altHouse.getRoad().getStreet())) {
-							if (bestMatchingName == null || bestMatchingName.getDistance() > altHouse.getDistance()) {
-								bestMatchingName = altHouse;
+				if (altCand.road != closestCand.road) {
+					if (houseStreet != null && altCand.distance > closestCand.distance) {
+						if (houseStreet.equalsIgnoreCase(altCand.road.getStreet())) {
+							if (bestMatchingCand == null || bestMatchingCand.distance > altCand.distance) {
+								bestMatchingCand = altCand;
 							}
 						} else {
-							if (bestMatchingName != null && altHouse.getDistance() > bestMatchingName.getDistance())
+							if (bestMatchingCand != null && altCand.distance > bestMatchingCand.distance)
 								continue;
 						}
 					}
-					closest.addAlternativeRoad(altHouse.getRoad());
+					closest.addAlternativeRoad(altCand.road);
 				}
 			}
-			if (bestMatchingName != null && !house.getStreet().equals(bestMatchingName.getRoad().getStreet())) {
-				log.warn("accepting match in spite of different capitalisation", house.getStreet(), house.getSign(),
-						bestMatchingName.getRoad().getRoadDef(), "house:", house.toBrowseURL());
-				bestMatchingName.setStreet(bestMatchingName.getRoad().getStreet());
-				closest.setStreet(bestMatchingName.getStreet());
+			String matchedRoadStreet = bestMatchingCand != null ? bestMatchingCand.road.getStreet() : null;
+			boolean diffCap = bestMatchingCand != null && !houseStreet.equals(matchedRoadStreet);
+			if (diffCap) {
+				log.warn("accepting match in spite of different capitalisation", houseStreet, house.getSign(),
+						bestMatchingCand.road.getRoadDef(), "house:", house.toBrowseURL());
+				closest.setStreet(matchedRoadStreet);
 			}
-			if (closest == bestMatchingName || bestMatchingName == null || bestMatchingName.getDistance() > MAX_DISTANCE_TO_ROAD)
+			if (closestCand == bestMatchingCand || bestMatchingCand == null || bestMatchingCand.distance > MAX_DISTANCE_TO_ROAD)
 				return closest;
 			
-			double ratio = closest.getDistance() / bestMatchingName.getDistance();
+			double ratio = closestCand.distance / bestMatchingCand.distance;
 			if (ratio < 0.25)
 				return closest;
 			HousenumberMatch best = closest;
 			if (ratio > 0.75) {
+				HousenumberMatch bestMatchingName = new HousenumberMatch(house);
+				bestMatchingName.setDistance(bestMatchingCand.distance);
+				bestMatchingName.setRoad(bestMatchingCand.road);
+				bestMatchingName.setSegment(bestMatchingCand.segment);
+				bestMatchingName.setSegmentFrac(bestMatchingCand.segmentFrac);
+				if (diffCap) {
+					bestMatchingName.setStreet(matchedRoadStreet);
+				}
 				// prefer the road with the matching name
 				for (MapRoad r : closest.getAlternativeRoads()) {
-					if (house.getStreet().equalsIgnoreCase(r.getStreet()))
+					if (houseStreet.equalsIgnoreCase(r.getStreet()))
 						bestMatchingName.addAlternativeRoad(r);
 				}
 				best = bestMatchingName;
@@ -1903,32 +2004,42 @@ public class HousenumberGenerator {
 			} else {
 				if (log.isDebugEnabled()) {
 					log.debug("further checks needed for address", closest.getStreet(), closest.getSign(), closest.toBrowseURL(), 
-							formatLen(closest.getDistance()), formatLen(bestMatchingName.getDistance()));
+							formatLen(closest.getDistance()), formatLen(bestMatchingCand.distance));
 				}
 
 			}
 			return best;
 		}
 
-		private static void checkSegment(HousenumberMatch house, MapRoad road, int seg, double segLen) {
-			Coord cx = house.getLocation();
-			Coord c0 = road.getPoints().get(seg);
-			Coord c1 = road.getPoints().get(seg + 1);
-			double frac = getFrac(c0, c1, cx);
-			double dist;
-			if (frac <= 0) {
-				dist = c0.distance(cx);
-			} else if (frac >= 1) {
-				dist = c1.distance(cx);
-			} else {
-				dist = cx.distToLineSegment(c0, c1, segLen);
+		private static RoadCandidate checkAngleCandidate(Coord cx, RoadCandidate closestMatch,
+				List<RoadCandidate> otherMatches) {
+			if (otherMatches.isEmpty())
+				return closestMatch;
+			RoadCandidate bestMatch = closestMatch;
+			for (int i = 0, n = otherMatches.size(); i < n; i++) {
+				RoadCandidate alternative = otherMatches.get(i);
+				if (alternative == closestMatch)
+					continue;
+				if (closestMatch.distance < alternative.distance)
+					break;
+				Coord c1 = closestMatch.road.getPoints().get(closestMatch.segment);
+				Coord c2 = closestMatch.road.getPoints().get(closestMatch.segment + 1);
+				double dist = closestMatch.distance;
+				double dist1 = cx.distance(c1);
+				double angle = (dist1 == dist) ? Utils.getAngle(c2, c1, cx) : Utils.getAngle(c1, c2, cx);
+
+				Coord c3 = alternative.road.getPoints().get(alternative.segment);
+				Coord c4 = alternative.road.getPoints().get(alternative.segment + 1);
+				double dist3 = cx.distance(c3);
+				double altAngle = (dist3 == dist) ? Utils.getAngle(c4, c3, cx) : Utils.getAngle(c3, c4, cx);
+
+				double delta = 90 - Math.abs(angle);
+				double deltaAlt = 90 - Math.abs(altAngle);
+				if (delta > deltaAlt) {
+					bestMatch = alternative;
+				}
 			}
-			if (dist < house.getDistance()) {
-				house.setDistance(dist);
-				house.setRoad(road);
-				house.setSegment(seg);
-				house.setSegmentFrac(frac);
-			}
+			return bestMatch;
 		}
 	}
 }
