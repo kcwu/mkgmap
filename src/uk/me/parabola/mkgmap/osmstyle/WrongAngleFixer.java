@@ -749,10 +749,14 @@ public class WrongAngleFixer {
 			lastWasModified = false;
 			List<Coord> points = way.getPoints();
 			modifiedPoints.clear();
-			double maxErrorDistance = calcMaxErrorDistance(points.get(0));
+			Coord firstPt = points.get(0);
+			double maxErrorDistance = calcMaxErrorDistance(firstPt);
+			int refLat24 = firstPt.getLatitude();
+			boolean fastAngleEligible = Math.abs(refLat24) < 2700000;
+			double cosWayLat = fastAngleEligible ? Math.cos(Coord.hpToRadians(firstPt.getHighPrecLat())) : 0.0;
 			boolean draw = false;
 			removedInWay.clear();
-			modifiedPoints.add(points.get(0));
+			modifiedPoints.add(firstPt);
 
 			// scan through the way's points looking for points which are
 			// on almost straight line and therefore obsolete
@@ -768,6 +772,29 @@ public class WrongAngleFixer {
 					// loop, handled by split routine
 					modifiedPoints.add(cm);
 					continue;
+				}
+				if (fastAngleEligible
+						&& !c1.equals(c2)
+						&& Math.abs(cm.getLatitude() - refLat24) < 20000
+						&& Math.abs(c1.getLatitude() - cm.getLatitude()) < 20000
+						&& Math.abs(c2.getLatitude() - cm.getLatitude()) < 20000
+						&& hasSmallBearingErrorFast(cm, c1)
+						&& hasSmallBearingErrorFast(cm, c2)) {
+					int cmLatHp = cm.getHighPrecLat();
+					int cmLonHp = cm.getHighPrecLon();
+					double dx1 = (c1.getHighPrecLon() - cmLonHp) * cosWayLat;
+					double dy1 = c1.getHighPrecLat() - cmLatHp;
+					double dx2 = (c2.getHighPrecLon() - cmLonHp) * cosWayLat;
+					double dy2 = c2.getHighPrecLat() - cmLatHp;
+					double dot = dx1 * dx2 + dy1 * dy2;
+					double len1Sq = dx1 * dx1 + dy1 * dy1;
+					double len2Sq = dx2 * dx2 + dy2 * dy2;
+					if (dot * dot < 0.75 * len1Sq * len2Sq) {
+						// Flat-earth turn angle is in (30, 150) deg, so realAngle is provably
+						// in [25.5, 154.5] deg and both segments have bearing error < 12.2 deg.
+						modifiedPoints.add(cm);
+						continue;
+					}
 				}
 				
 				boolean keepThis = true;
@@ -1477,11 +1504,14 @@ public class WrongAngleFixer {
 				int errLatHp = Math.abs(((lat2 - lat1) << Coord.DELTA_SHIFT) - dLatHp);
 				int errLonHp = Math.abs((dLon24 << Coord.DELTA_SHIFT) - dLonHp);
 				int maxLen = Math.max(Math.abs(dLatHp), Math.abs(dLonHp));
-				// In Mercator projection for |lat| < 58 deg, sec(lat) < 2 so
-				// |dv| <= errLonHp + 2 * errLatHp while |v| >= max(|dLatHp|, |dLonHp|).
-				// When maxLen > 5 * (errLonHp + 2 * errLatHp), angle error
-				// <= asin(0.2) + 2 * 0.28 deg < 12.2 deg.
-				if (maxLen > 5L * (errLonHp + 2L * errLatHp)) {
+				// Tighter low-latitude check: for |lat| < ~30 deg, sec(lat) < 1.16,
+				// so |dv| <= errLonHp + 1.16 * errLatHp; 10 * maxLen > 50 * errLonHp + 58 * errLatHp
+				// gives |dv| / |v| < 0.2 -> angle error < 12.2 deg.
+				if (lat1 > -1400000 && lat1 < 1400000 && lat2 > -1400000 && lat2 < 1400000) {
+					if (10L * maxLen > 50L * errLonHp + 58L * errLatHp) {
+						return true;
+					}
+				} else if (maxLen > 5L * (errLonHp + 2L * errLatHp)) {
 					return true;
 				}
 			}
@@ -1490,8 +1520,31 @@ public class WrongAngleFixer {
 	}
 
 	private static boolean hasBigBearingError(Coord p1, Coord p2) {
-		if (hasSmallBearingErrorFast(p1, p2))
-			return false;
+		if (p1.equals(p2) || p1.highPrecEquals(p2))
+			return true;
+		int lat1 = p1.getLatitude();
+		int lat2 = p2.getLatitude();
+		if (lat1 > -2700000 && lat1 < 2700000 && lat2 > -2700000 && lat2 < 2700000) {
+			int lon1 = p1.getLongitude();
+			int lon2 = p2.getLongitude();
+			int dLon24 = lon2 - lon1;
+			if (dLon24 > -4000000 && dLon24 < 4000000) {
+				int dLatHp = p2.getHighPrecLat() - p1.getHighPrecLat();
+				int dLonHp = p2.getHighPrecLon() - p1.getHighPrecLon();
+				int errLatHp = Math.abs(((lat2 - lat1) << Coord.DELTA_SHIFT) - dLatHp);
+				int errLonHp = Math.abs((dLon24 << Coord.DELTA_SHIFT) - dLonHp);
+				int maxLen = Math.max(Math.abs(dLatHp), Math.abs(dLonHp));
+				// sin(14.3 deg) = 0.247; with 2*0.28 deg atan2 approx error, |dv|/|v| < 0.24
+				// proves bearing error < 14.45 deg < MAX_BEARING_ERROR (15 deg).
+				if (lat1 > -1400000 && lat1 < 1400000 && lat2 > -1400000 && lat2 < 1400000) {
+					if (24L * maxLen > 100L * errLonHp + 116L * errLatHp) {
+						return false;
+					}
+				} else if (24L * maxLen > 100L * errLonHp + 200L * errLatHp) {
+					return false;
+				}
+			}
+		}
 		return calcBearingError(p1, p2) >= MAX_BEARING_ERROR;
 	}
 
