@@ -185,7 +185,14 @@ public class O5mBinHandler extends OsmHandler{
 	private void skip(long bytes) throws IOException {
 		long toSkip = bytes;
 		while (toSkip > 0) {
-			toSkip -= is.skip(toSkip);
+			long n = is.skip(toSkip);
+			if (n <= 0) {
+				// skip() may return 0 before the end; read() tells the end
+				if (is.read() < 0)
+					throw new FormatException("unexpected end of file: data set needs " + bytes + " bytes, got " + (bytes - toSkip));
+				n = 1;
+			}
+			toSkip -= n;
 		}
 	}
 	
@@ -514,7 +521,7 @@ public class O5mBinHandler extends OsmHandler{
 	 * @throws IOException in case of I/O error
 	 */
 	private long readUnsignedNum64FromStream() throws IOException {
-		int b = is.read();
+		int b = readByteFromStream();
 		--bytesToRead;
 		long result = b;
 		if ((b & 0x80) == 0) { // just one byte
@@ -522,7 +529,7 @@ public class O5mBinHandler extends OsmHandler{
 		}
 		result &= 0x7f;
 		int shift = 7;
-		while (((b = is.read()) & 0x80) != 0) { // more bytes will follow
+		while (((b = readByteFromStream()) & 0x80) != 0) { // more bytes will follow
 			--bytesToRead;
 			result += ((long) (b & 0x7f)) << shift;
 			shift += 7;
@@ -532,6 +539,20 @@ public class O5mBinHandler extends OsmHandler{
 		return result;
 	}
 	
+	/**
+	 * Read one byte of a data set's length.
+	 * 
+	 * @return the byte
+	 * @throws IOException in case of I/O error
+	 * @throws FormatException at the end of the stream
+	 */
+	private int readByteFromStream() throws IOException {
+		int b = is.read();
+		if (b < 0)
+			throw new FormatException("unexpected end of file in the length of a data set");
+		return b;
+	}
+
 	/**
 	 * Read a varying length unsigned number (see o5m definition).
 	 * 
